@@ -17,6 +17,19 @@ import type {
 } from "./priority.types";
 import { auditFieldLabel } from "../audit/audit-field-labels";
 import type { Prisma } from '../../generated/prisma';
+import { DeterministicScoringService } from "./scoring.service";
+import {
+  DISABILITY_GROUP_QUESTION,
+  EDU05_DISABILITY_OPTION,
+  computeEquity,
+  effectiveLevel,
+  levelRank,
+  levelSeverity,
+  storedCriticalKpis,
+  type EquityRespondent,
+  type MethodologyQuestion,
+} from "./priority-methodology";
+import type { PriorityLevel } from "./scoring";
 
 @Injectable()
 export class PriorityService {
@@ -102,23 +115,86 @@ export class PriorityService {
           ? accessScores.reduce((a, b) => a + b, 0) / accessScores.length
           : null;
 
-      // Equity, at last measured rather than proxied: the spread between the
-      // best- and worst-scoring respondent segments on the same survey. A wide
-      // spread is what the methodology means by "results differ materially
-      // between sex / age / disability segments".
-      const equityRows = await tx.responseSeverityScore.findMany({
-        where: { surveyId: survey.id, scoreStatus: "SCORED" },
-        select: {
-          severityScore: true,
-          surveyResponse: { select: { gender: true, ageBracket: true } },
-        },
+      // RIO-FR-022 / RIO-FR-023 — every per-answer score of this survey, with
+      // the respondent it belongs to, feeds the level severity, the Critical
+      // KPI alert and the per-KPI equity check.
+      const answerScores = mv
+        ? await tx.responseSeverityScore.findMany({
+            where: { surveyId: survey.id, methodologyVersionId: mv.id },
+            select: {
+              questionId: true,
+              surveyResponseId: true,
+              severityScore: true,
+              scoreStatus: true,
+            },
+          })
+        : [];
+      const bank: MethodologyQuestion[] = mv
+        ? await tx.question.findMany({
+            where: { methodologyVersionId: mv.id, usedInMvp: true },
+            select: {
+              questionId: true, kpi: true, kpiAr: true, indicator: true,
+              subDomain: true, domain: true, feedsKpiAnchor: true,
+            },
+          })
+        : [];
+
+      // FR-022 (a) — the level reads the HIGHER of the anchor-only and the
+      // enriched severity; (b) — every KPI at or above Critical is an alert.
+      const levelBasis = levelSeverity(
+        answerScores,
+        bank,
+        thresholds.criticalSeverity,
+      );
+
+      // FR-023 — groups per respondent: gender and age from the response,
+      // disability from the household's SOC-05 answer.
+      const surveyAsksSoc05 =
+        (await tx.surveyQuestion.count({
+          where: { surveyId: survey.id, question: { questionId: DISABILITY_GROUP_QUESTION } },
+        })) > 0;
+      const respondentRows = await tx.surveyResponse.findMany({
+        where: { id: { in: [...new Set(answerScores.map((a) => a.surveyResponseId))] } },
+        select: { id: true, gender: true, ageBracket: true },
       });
-      const equitySpread = this.computeEquitySpread(equityRows);
+      const groupAnswers = await tx.responseAnswer.findMany({
+        // Only answers the respondent was actually asked (EDU-05 is conditional).
+        where: { surveyId: survey.id, isApplicable: true, questionId: { in: [DISABILITY_GROUP_QUESTION, "EDU-05"] } },
+        select: { surveyResponseId: true, questionId: true, answerOptionId: true, answerOptionIds: true, answerText: true },
+      });
+      const respondents = new Map<string, EquityRespondent>();
+      for (const r of respondentRows) {
+        respondents.set(r.id, { gender: r.gender, ageBracket: r.ageBracket, disability: null, edu05Disability: null });
+      }
+      for (const a of groupAnswers) {
+        const entry = respondents.get(a.surveyResponseId) ??
+          { gender: null, ageBracket: null, disability: null, edu05Disability: null };
+        const optionIds = [
+          a.answerOptionId,
+          ...(Array.isArray(a.answerOptionIds) ? (a.answerOptionIds as string[]) : []),
+          a.answerText ? DeterministicScoringService.normalizeOptionId(a.answerText) : null,
+        ].filter((v): v is string => !!v).map((v) => DeterministicScoringService.normalizeOptionId(v));
+        if (a.questionId === DISABILITY_GROUP_QUESTION) {
+          entry.disability = optionIds.includes("YES") ? "with" : optionIds.includes("NO") ? "without" : null;
+        } else {
+          entry.edu05Disability = optionIds.length > 0 ? optionIds.includes(EDU05_DISABILITY_OPTION) : null;
+        }
+        respondents.set(a.surveyResponseId, entry);
+      }
+      const equity = computeEquity(answerScores, respondents, bank, {
+        threshold: priorityFactorScales.equitySpreadThreshold,
+        surveyAsksSoc05,
+      });
+      const equitySpread = equity.kpis
+        .flatMap((k) => [k.gender.gap, k.age.gap])
+        .concat(equity.disability.map((d) => d.comparison.gap))
+        .reduce<number | null>((m, g) => (g === null ? m : m === null ? g : Math.max(m, g)), null);
 
       const severity =
-        overallRollup?.severityScore !== null && overallRollup?.severityScore !== undefined
+        levelBasis.severity ??
+        (overallRollup?.severityScore !== null && overallRollup?.severityScore !== undefined
           ? Number(overallRollup.severityScore)
-          : null;
+          : null);
 
       const inputs: FactorInputs = {
         severity,
@@ -142,16 +218,12 @@ export class PriorityService {
 
       const computed = computePriority(priorityFactorWeights, priorityFactorScales, inputs);
 
-      // The tier still comes from the methodology's own bands, driven by the
-      // same configured thresholds — the composite score is what gets ranked,
-      // the tier is what gets read.
-      // Threshold from config, never a literal here — the methodology owner
-      // decides what counts as "materially different" between segments, and a
-      // number baked in at this line would silently disagree with the Config
-      // screen the moment anyone edited it.
-      const equityFlagged =
-        equitySpread !== null && equitySpread >= priorityFactorScales.equitySpreadThreshold;
-      const level = mapPriorityLevel(computed.score, equityFlagged, thresholds);
+      // RIO-FR-022 (a) — the composite score is what gets ranked; the level is
+      // read from the need's severity (the higher of anchor-only and enriched)
+      // and the automatic equity flag (FR-023), on the configured bands. A
+      // Critical KPI alert never changes it (FR-022 c).
+      const equityFlagged = equity.autoFlag;
+      const level = severity === null ? "low" : mapPriorityLevel(severity, equityFlagged, thresholds);
 
       return tx.priorityScore.create({
         data: {
@@ -169,6 +241,15 @@ export class PriorityService {
             coverage: computed.coverage,
             score: computed.score,
             components: computed.components,
+            level: {
+              severity: severity === null ? null : Math.round(severity * 10) / 10,
+              anchorSeverity: levelBasis.anchorSeverity === null ? null : Math.round(levelBasis.anchorSeverity * 10) / 10,
+              enrichedSeverity: levelBasis.enrichedSeverity === null ? null : Math.round(levelBasis.enrichedSeverity * 10) / 10,
+              thresholds,
+            },
+            criticalKpis: levelBasis.criticalKpis,
+            criticalKpiThreshold: thresholds.criticalSeverity,
+            equity,
           }),
           cycleNote:
             level === "critical" || level === "high"
@@ -179,44 +260,6 @@ export class PriorityService {
     });
 
     return this.toScore(row);
-  }
-
-  /**
-   * 0-100 spread between the best- and worst-served respondent segments on one
-   * survey, or null when the survey has too few segments to compare.
-   *
-   * Segments are gender and age bracket — the two the survey actually collects.
-   * The methodology also names disability, which is not captured today, so the
-   * spread is a partial measure and is documented as such rather than
-   * presented as the complete equity picture.
-   */
-  private computeEquitySpread(
-    rows: Array<{
-      severityScore: unknown;
-      surveyResponse: { gender: string | null; ageBracket: string | null } | null;
-    }>,
-  ): number | null {
-    const buckets = new Map<string, { sum: number; count: number }>();
-    for (const row of rows) {
-      const severity = Number(row.severityScore);
-      if (!Number.isFinite(severity)) continue;
-      for (const segment of [row.surveyResponse?.gender, row.surveyResponse?.ageBracket]) {
-        if (!segment) continue;
-        const bucket = buckets.get(segment) ?? { sum: 0, count: 0 };
-        bucket.sum += severity;
-        bucket.count += 1;
-        buckets.set(segment, bucket);
-      }
-    }
-
-    // One segment cannot differ from anything, and a segment with a handful of
-    // responses is noise rather than inequity.
-    const means = [...buckets.values()]
-      .filter((b) => b.count >= 5)
-      .map((b) => b.sum / b.count);
-    if (means.length < 2) return null;
-
-    return Math.min(Math.max(Math.max(...means) - Math.min(...means), 0), 100);
   }
 
   // Reviewer approval gate — a Priority Score is never publicly visible
@@ -290,6 +333,108 @@ export class PriorityService {
     return this.toScore(row);
   }
 
+  /**
+   * RIO-FR-022 (c) — the reviewer raising the level by hand, for example after
+   * a Critical KPI alert. Only upwards, with a mandatory reason; the engine's
+   * level stays as it was, so the two remain visible side by side.
+   */
+  async raiseLevel(id: string, level: PriorityLevel, reason: string): Promise<PriorityScore> {
+    const actor = requireActor();
+    const trimmed = reason.trim();
+    if (trimmed.length === 0) {
+      throw new BadRequestException({
+        error: { code: 'PRIORITY_LEVEL_REASON_REQUIRED', message: 'A reason is required when raising the level.' },
+      });
+    }
+    const existing = await this.findScoreOrThrow(id);
+    const current = effectiveLevel(existing);
+    if (levelRank(level) <= levelRank(current)) {
+      throw new BadRequestException({
+        error: { code: 'PRIORITY_LEVEL_NOT_HIGHER', message: 'The new level must be higher than the current level.' },
+      });
+    }
+    const row = await this.tenant.runInOrgContext((tx) =>
+      tx.priorityScore.update({
+        where: { id },
+        data: { levelOverride: level, levelOverrideReason: trimmed, levelOverriddenBy: actor, levelOverriddenAt: new Date() },
+      }),
+    );
+    await this.audit.record({
+      action: 'raise_priority_level',
+      entityType: 'priority_score',
+      entityId: id,
+      entityLabel: await this.needTitle(existing.needId),
+      changes: [
+        { field: auditFieldLabel('level'), before: current, after: level },
+        { field: auditFieldLabel('levelReason'), before: existing.levelOverrideReason, after: trimmed },
+      ],
+    });
+    return this.toScore(row);
+  }
+
+  /**
+   * RIO-FR-023 (b) — the Data Analyst confirming or changing the automatic
+   * equity flag. A change needs a short reason and is logged; the automatic
+   * value is kept beside it. The analyst's value goes through the Human
+   * Reviewer's normal approval, so a changed flag clears an earlier approval.
+   */
+  async setEquityFlag(id: string, flagged: boolean, reason: string): Promise<PriorityScore> {
+    const actor = requireActor();
+    const existing = await this.findScoreOrThrow(id);
+    const trimmed = reason.trim();
+    const differsFromAuto = flagged !== existing.equityFlagged;
+    if (differsFromAuto && trimmed.length === 0) {
+      throw new BadRequestException({
+        error: {
+          code: 'EQUITY_OVERRIDE_REASON_REQUIRED',
+          message: 'A reason is required when changing the automatic equity flag.',
+        },
+      });
+    }
+    const before = existing.equityFlagAnalyst ?? existing.equityFlagged;
+    const row = await this.tenant.runInOrgContext((tx) =>
+      tx.priorityScore.update({
+        where: { id },
+        data: differsFromAuto
+          ? {
+              equityFlagAnalyst: flagged,
+              equityOverrideReason: trimmed,
+              equityOverriddenBy: actor,
+              equityOverriddenAt: new Date(),
+              ...(before !== flagged ? { approvedAt: null, approvedBy: null } : {}),
+            }
+          : {
+              // Back to the automatic value: nothing manual left to record.
+              equityFlagAnalyst: null,
+              equityOverrideReason: null,
+              equityOverriddenBy: actor,
+              equityOverriddenAt: new Date(),
+              ...(before !== flagged ? { approvedAt: null, approvedBy: null } : {}),
+            },
+      }),
+    );
+    await this.audit.record({
+      action: 'override_equity_flag',
+      entityType: 'priority_score',
+      entityId: id,
+      entityLabel: await this.needTitle(existing.needId),
+      changes: [
+        { field: auditFieldLabel('equityFlagAuto'), before: existing.equityFlagged ? 'Yes' : 'No', after: existing.equityFlagged ? 'Yes' : 'No' },
+        { field: auditFieldLabel('equityFlagAnalyst'), before: before ? 'Yes' : 'No', after: flagged ? 'Yes' : 'No' },
+        { field: auditFieldLabel('equityReason'), before: existing.equityOverrideReason, after: differsFromAuto ? trimmed : null },
+      ],
+    });
+    return this.toScore(row);
+  }
+
+  /** The need's title for the audit log's Item column (falls back to its id). */
+  private async needTitle(needId: string): Promise<string> {
+    const need = await this.tenant.runRead((tx) =>
+      tx.need.findUnique({ where: { id: needId }, select: { title: true } }),
+    );
+    return need?.title || needId;
+  }
+
   private async findScoreOrThrow(id: string): Promise<PriorityScoreRow> {
     const row = await this.tenant.runRead((tx) =>
       tx.priorityScore.findUnique({ where: { id } }),
@@ -347,6 +492,7 @@ export class PriorityService {
         gapType: need.gapType,
         themes: need.themes ?? [],
         urgency: need.urgency ?? null,
+        criticalKpis: score?.criticalKpis ?? [],
         // This v1 path (unused by any UI — see PriorityDashboardEntry's own
         // comment) has no override-reason concept of its own.
         score: score
@@ -400,7 +546,19 @@ export class PriorityService {
       overrideReason: row.overrideReason,
       overriddenAt: row.overriddenAt ? row.overriddenAt.toISOString() : null,
       effectiveScore: row.overrideScore ?? row.overallScore,
-      level: row.level,
+      level: effectiveLevel(row),
+      computedLevel: row.level,
+      // What the level was before the reviewer raised it (analyst's equity value included).
+      levelBeforeOverride: effectiveLevel({ ...row, levelOverride: null }),
+      levelOverride: row.levelOverride,
+      levelOverrideReason: row.levelOverrideReason,
+      levelOverriddenAt: row.levelOverriddenAt ? row.levelOverriddenAt.toISOString() : null,
+      equityFlagAuto: row.equityFlagged,
+      equityFlagAnalyst: row.equityFlagAnalyst,
+      equityFlag: row.equityFlagAnalyst ?? row.equityFlagged,
+      equityOverrideReason: row.equityOverrideReason,
+      equityOverriddenAt: row.equityOverriddenAt ? row.equityOverriddenAt.toISOString() : null,
+      criticalKpis: storedCriticalKpis(row.factors),
       gapType: row.gapType,
       factors: row.factors as PriorityScore["factors"],
       cycleNote: row.cycleNote,

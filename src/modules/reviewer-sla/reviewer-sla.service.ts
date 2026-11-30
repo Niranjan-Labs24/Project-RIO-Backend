@@ -1,3 +1,4 @@
+import { storedCriticalKpis } from "../priority/priority-methodology";
 import { Injectable } from "@nestjs/common";
 import { ConfigService } from "../../config/config.service";
 import { TenantPrismaService } from "../../tenancy/tenant-prisma.service";
@@ -416,7 +417,7 @@ export class ReviewerSlaService {
       const scores = await tx.priorityScore.findMany({
         where: { surveyLinkId: null },
         orderBy: { scoredAt: "desc" },
-        select: { id: true, needId: true, studyId: true, scoredAt: true, approvedAt: true },
+        select: { id: true, needId: true, studyId: true, scoredAt: true, approvedAt: true, factors: true },
       });
       const latest = new Map<string, (typeof scores)[number]>();
       for (const row of scores) if (!latest.has(row.needId)) latest.set(row.needId, row);
@@ -447,6 +448,7 @@ export class ReviewerSlaService {
         createdAt: row.scoredAt.toISOString(),
         dueAt: row.scoredAt.toISOString(),
         status: "pending" as const,
+        criticalKpis: storedCriticalKpis(row.factors),
       }));
   }
 

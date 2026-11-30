@@ -7,6 +7,8 @@ import { TypeBoxValidationPipe } from "../../contract/validation.pipe";
 import {
   CreateMethodologyVersionBody, type CreateMethodologyVersionDto,
   OverridePriorityScoreBody, type OverridePriorityScoreDto,
+  RaisePriorityLevelBody, type RaisePriorityLevelDto,
+  SetEquityFlagBody, type SetEquityFlagDto,
 } from "./priority.contract";
 import { parsePaging } from "../../common/http/query.util";
 import { PriorityService } from "./priority.service";
@@ -53,6 +55,30 @@ export class PriorityController {
     @Body(new TypeBoxValidationPipe(OverridePriorityScoreBody)) body: OverridePriorityScoreDto,
   ): Promise<PriorityScore> {
     return this.priority.override(id, body.overrideScore, body.reason);
+  }
+
+  /** RIO-FR-022 (c) — the Human Reviewer raising the level, with a reason. */
+  @Patch("priority-scores/:id/level")
+  @RequirePermission("priorityOverride", "approve")
+  raiseLevel(
+    @Param("id", new UuidParamPipe()) id: string,
+    @Body(new TypeBoxValidationPipe(RaisePriorityLevelBody)) body: RaisePriorityLevelDto,
+  ): Promise<PriorityScore> {
+    return this.priority.raiseLevel(id, body.level, body.reason);
+  }
+
+  /**
+   * RIO-FR-023 (b) — the Data Analyst confirming or changing the automatic
+   * equity flag. `priorityScoring:write` is the Data Analyst's analyst-entry
+   * grant (the same one Gap Type uses).
+   */
+  @Patch("priority-scores/:id/equity-flag")
+  @RequirePermission("priorityScoring", "write")
+  setEquityFlag(
+    @Param("id", new UuidParamPipe()) id: string,
+    @Body(new TypeBoxValidationPipe(SetEquityFlagBody)) body: SetEquityFlagDto,
+  ): Promise<PriorityScore> {
+    return this.priority.setEquityFlag(id, body.flagged, body.reason);
   }
 
   @Get("studies/:studyId/surveys/:surveyId/severity-dashboard")

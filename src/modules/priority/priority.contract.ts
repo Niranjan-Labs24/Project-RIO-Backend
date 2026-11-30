@@ -29,6 +29,33 @@ export const OverridePriorityScoreBody = registerSchema(
 );
 export type OverridePriorityScoreDto = Static<typeof OverridePriorityScoreBody>;
 
+// RIO-FR-022 (c) — the reviewer raising a need's level. Reason mandatory.
+export const RaisePriorityLevelBody = registerSchema(
+  'RaisePriorityLevelBody',
+  T.Object(
+    {
+      level: T.Union([T.Literal('critical'), T.Literal('high'), T.Literal('medium')]),
+      reason: T.String({ minLength: 1, maxLength: 2000 }),
+    },
+    { additionalProperties: false },
+  ),
+);
+export type RaisePriorityLevelDto = Static<typeof RaisePriorityLevelBody>;
+
+// RIO-FR-023 (b) — the Data Analyst's value for the equity flag. The reason
+// is required when it differs from the automatic value (checked in the service).
+export const SetEquityFlagBody = registerSchema(
+  'SetEquityFlagBody',
+  T.Object(
+    {
+      flagged: T.Boolean(),
+      reason: T.String({ maxLength: 2000 }),
+    },
+    { additionalProperties: false },
+  ),
+);
+export type SetEquityFlagDto = Static<typeof SetEquityFlagBody>;
+
 // RIO-FR-003 AC 1 — the urgency level a human assigns to a need. The allowed
 // keys match the default `priorityFactorScales.urgency` map; a level with no
 // entry there scores as unmeasured rather than zero, so config and contract

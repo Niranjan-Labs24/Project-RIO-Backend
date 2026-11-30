@@ -8,6 +8,7 @@ import { TenantPrismaService } from '../../tenancy/tenant-prisma.service';
 import { Prisma } from '../../generated/prisma';
 import { getOrgStore, requireOrgId } from '../../tenancy/org-context';
 import { DEFAULT_THRESHOLDS, mapPriorityLevel, type ScoringThresholds } from './scoring';
+import { effectiveLevel, storedCriticalKpis, type CriticalKpi } from './priority-methodology';
 
 /**
  * Per-domain snapshot stored in VillagePriorityAssessment.domainComponents.
@@ -377,6 +378,7 @@ export class PriorityV2Service {
       // themes travel with the row rather than needing a second fetch per need.
       themes: string[];
       urgency: string | null;
+      criticalKpis: CriticalKpi[];
       score: {
         overallScore: number;
         level: 'critical' | 'high' | 'medium' | 'low';
@@ -435,7 +437,7 @@ export class PriorityV2Service {
         // first — same semantics as PriorityService.listForOrg() already
         // uses for its (unused-by-any-UI) approved-score read path.
         tx.priorityScore.findMany({
-          where: { surveyLinkId: null, approvedAt: { not: null } },
+          where: { surveyLinkId: null },
           orderBy: { scoredAt: 'desc' },
         }),
         // Read here rather than through MethodologyConfigService: this method
@@ -475,9 +477,13 @@ export class PriorityV2Service {
           latestAssessmentBySurveyId.set(assessment.surveyId, assessment);
         }
       }
+      // Approved scores decide the row's number and level; the latest score
+      // of any status carries the Critical KPI alert (RIO-FR-022 b).
       const latestApprovedScoreByNeedId = new Map<string, (typeof priorityScores)[number]>();
+      const latestScoreByNeedId = new Map<string, (typeof priorityScores)[number]>();
       for (const score of priorityScores) {
-        if (!latestApprovedScoreByNeedId.has(score.needId)) {
+        if (!latestScoreByNeedId.has(score.needId)) latestScoreByNeedId.set(score.needId, score);
+        if (score.approvedAt !== null && !latestApprovedScoreByNeedId.has(score.needId)) {
           latestApprovedScoreByNeedId.set(score.needId, score);
         }
       }
@@ -523,9 +529,12 @@ export class PriorityV2Service {
                 // Equity is passed as false for an override: that flag lifts a
                 // borderline COMPUTED score, and a reviewer who types a number
                 // has already made the judgement it stands in for.
+                //
+                // RIO-FR-022 (c) / FR-023 (b): a level the reviewer raised, or
+                // one re-read with the analyst's equity value, comes first.
                 level:
-                  priorityScore.overrideScore === null
-                    ? priorityScore.level
+                  priorityScore.levelOverride !== null || priorityScore.overrideScore === null
+                    ? effectiveLevel(priorityScore)
                     : mapPriorityLevel(priorityScore.overrideScore, false, thresholds),
                 overrideReason: priorityScore.overrideReason,
                 scoredAt: priorityScore.scoredAt.toISOString(),
@@ -534,9 +543,9 @@ export class PriorityV2Service {
             : assessment
               ? {
                   overallScore: Math.round(Number(assessment.priorityScore) * 10) / 10,
-                  level: (assessment.overrideApplied
-                    ? 'critical'
-                    : assessment.priorityStatus.toLowerCase()) as
+                  // RIO-FR-022 (c): a critical finding raises an alert, not the
+                  // level, so the domain override no longer forces "critical".
+                  level: assessment.priorityStatus.toLowerCase() as
                     | 'critical'
                     | 'high'
                     | 'medium'
@@ -554,6 +563,7 @@ export class PriorityV2Service {
             gapType: need.gapType,
             themes: need.themes ?? [],
             urgency: need.urgency ?? null,
+            criticalKpis: storedCriticalKpis(latestScoreByNeedId.get(need.id)?.factors ?? null),
             score,
           };
         });
