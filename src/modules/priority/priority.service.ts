@@ -26,6 +26,7 @@ import {
   levelRank,
   levelSeverity,
   storedCriticalKpis,
+  storedLevelSeverity,
   type EquityRespondent,
   type MethodologyQuestion,
 } from "./priority-methodology";
@@ -496,7 +497,12 @@ export class PriorityService {
         // This v1 path (unused by any UI — see PriorityDashboardEntry's own
         // comment) has no override-reason concept of its own.
         score: score
-          ? { ...score, overrideReason: null, source: "priorityScore" as const }
+          ? {
+              ...score,
+              severityScore: storedLevelSeverity(scoreRow?.factors) ?? score.overallScore,
+              overrideReason: null,
+              source: "priorityScore" as const,
+            }
           : null,
       };
     });

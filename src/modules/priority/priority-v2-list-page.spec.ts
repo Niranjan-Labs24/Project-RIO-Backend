@@ -4,7 +4,7 @@ import { PriorityV2Service } from './priority-v2.service';
 type Level = 'critical' | 'high' | 'medium' | 'low';
 const row = (id: string, gapType: string | null, level: Level | null) => ({
   studyId: 's', studyTitle: 'S', needId: id, needTitle: id, gapType, themes: [], urgency: null, criticalKpis: [],
-  score: level ? { overallScore: 50, level, overrideReason: null, scoredAt: '2026-01-01', source: 'priorityScore' as const } : null,
+  score: level ? { overallScore: 50, severityScore: 50, level, overrideReason: null, scoredAt: '2026-01-01', source: 'priorityScore' as const } : null,
 });
 
 function service(rows: ReturnType<typeof row>[]) {

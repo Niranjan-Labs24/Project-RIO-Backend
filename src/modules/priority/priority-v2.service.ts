@@ -8,7 +8,7 @@ import { TenantPrismaService } from '../../tenancy/tenant-prisma.service';
 import { Prisma } from '../../generated/prisma';
 import { getOrgStore, requireOrgId } from '../../tenancy/org-context';
 import { DEFAULT_THRESHOLDS, mapPriorityLevel, type ScoringThresholds } from './scoring';
-import { effectiveLevel, storedCriticalKpis, type CriticalKpi } from './priority-methodology';
+import { effectiveLevel, storedCriticalKpis, storedLevelSeverity, type CriticalKpi } from './priority-methodology';
 
 /**
  * Per-domain snapshot stored in VillagePriorityAssessment.domainComponents.
@@ -381,6 +381,10 @@ export class PriorityV2Service {
       criticalKpis: CriticalKpi[];
       score: {
         overallScore: number;
+        // RIO-FR-022 / UAT PRI-02: the severity (0–100, high = urgent) the
+        // level is banded from, so the number shown next to a tier agrees
+        // with it (Critical ≥ 80, High ≥ 70, Medium ≥ 40).
+        severityScore: number;
         level: 'critical' | 'high' | 'medium' | 'low';
         overrideReason: string | null;
         scoredAt: string;
@@ -514,9 +518,19 @@ export class PriorityV2Service {
           // rollup when both exist — it's the more authoritative, directly
           // reviewer-approved number for this exact Need.
           const priorityScore = latestApprovedScoreByNeedId.get(need.id);
+          const decidesByOverrideScore =
+            priorityScore !== undefined &&
+            priorityScore.overrideScore !== null &&
+            priorityScore.levelOverride === null;
+          const villageSeverity = assessment
+            ? Math.round((100 - Number(assessment.priorityScore)) * 10) / 10
+            : null;
           const score = priorityScore
             ? {
                 overallScore: priorityScore.overrideScore ?? priorityScore.overallScore,
+                severityScore: decidesByOverrideScore
+                  ? (priorityScore.overrideScore as number)
+                  : (storedLevelSeverity(priorityScore.factors) ?? priorityScore.overallScore),
                 // Banded from the number actually shown, not from the stored
                 // `level`. That column is the engine's band for the COMPUTED
                 // score and is deliberately never rewritten (AC 5 - the two
@@ -543,13 +557,15 @@ export class PriorityV2Service {
             : assessment
               ? {
                   overallScore: Math.round(Number(assessment.priorityScore) * 10) / 10,
+                  // The rollup is a performance figure (low = urgent); its
+                  // severity is the complement. Banding that severity on the
+                  // same tiers as a Need's own score keeps number and level in
+                  // agreement (UAT PRI-02: "16 = Critical" was a performance 16
+                  // shown beside the rollup's own, differently-scaled band).
                   // RIO-FR-022 (c): a critical finding raises an alert, not the
                   // level, so the domain override no longer forces "critical".
-                  level: assessment.priorityStatus.toLowerCase() as
-                    | 'critical'
-                    | 'high'
-                    | 'medium'
-                    | 'low',
+                  severityScore: villageSeverity as number,
+                  level: mapPriorityLevel(villageSeverity as number, false, thresholds),
                   overrideReason: assessment.overrideReason,
                   scoredAt: assessment.calculatedAt.toISOString(),
                   source: 'villageRollup' as const,

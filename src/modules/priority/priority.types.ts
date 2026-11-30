@@ -122,6 +122,8 @@ export interface PriorityDashboardEntry {
   criticalKpis: CriticalKpi[];
   score: {
     overallScore: number;
+    // The severity (high = urgent) the level is banded from (RIO-FR-022, UAT PRI-02).
+    severityScore: number;
     level: "critical" | "high" | "medium" | "low";
     overrideReason: string | null;
     scoredAt: string;

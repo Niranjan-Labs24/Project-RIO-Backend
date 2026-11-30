@@ -349,6 +349,12 @@ export function effectiveLevel(row: {
   return row.level;
 }
 
+/** The severity a score's level was banded from, when it was stored. */
+export function storedLevelSeverity(factors: unknown): number | null {
+  const severity = (factors as { level?: { severity?: unknown } } | null)?.level?.severity;
+  return typeof severity === 'number' && Number.isFinite(severity) ? severity : null;
+}
+
 /** The Critical KPI alerts stored on a score at scoring time. */
 export function storedCriticalKpis(factors: unknown): CriticalKpi[] {
   const list = (factors as { criticalKpis?: CriticalKpi[] } | null)?.criticalKpis;

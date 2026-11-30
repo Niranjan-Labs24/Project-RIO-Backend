@@ -338,7 +338,8 @@ describe('ReviewerSlaService', () => {
     const alert = alerts.find((a) => a.type === 'need_summary_approval');
 
     expect(alert?.status).toBe('pending');
-    expect(alert?.dueAt).toBe(alert?.createdAt);
+    // Shown as due 48h after it arrived, but the status never breaches.
+    expect(alert?.dueAt).toBe('2020-01-03T00:00:00.000Z');
   });
 
   it('RIO-AI-003 — a role without aiReview:approve gets no summary alerts', async () => {
