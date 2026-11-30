@@ -81,6 +81,14 @@ function exportQuestionText(q: MappedQuestion, locale: SupportedLocale): string 
 function withOtherText(answer: string, other: string | null): string {
   return other ? `${answer} — ${other}` : answer;
 }
+/** UAT SVB-07: an answer in the survey's Arabic option wording, or null when
+ *  the question has no Arabic options or the answer is not one of them. */
+function arabicAnswer(q: MappedQuestion | undefined, answer: string | null): string | null {
+  // Stored answers are normally strings; anything else is left as it is.
+  if (!q || typeof answer !== 'string' || !answer) return null;
+  const ar = exportAnswer(q, answer, 'ar');
+  return ar !== answer ? ar : null;
+}
 function exportAnswer(q: MappedQuestion, answer: string, locale: SupportedLocale): string {
   if (locale !== 'ar' || !answer || !q.answerOptions || !q.answerOptionsAr) return answer;
   const toAr = (part: string) => {
@@ -364,18 +372,23 @@ export class PublicSurveysService {
     return {
       questionId,
       questionText: question?.questionText ?? '',
+      questionTextAr: question?.questionTextAr ?? null,
       answerType: question?.answerType ?? 'long_text',
       total,
       limit: take,
       offset: skip,
-      items: rows.map((r) => ({
-        responseId: r.id,
-        respondentName: r.contactName,
-        contact: r.contact,
-        answer: this.resolveAnswerAcrossVersions((r.answers ?? {}) as Record<string, string>, ids),
-        otherText: this.resolveOtherAcrossVersions((r.answers ?? {}) as Record<string, string>, ids),
-        submittedAt: r.submittedAt.toISOString(),
-      })),
+      items: rows.map((r) => {
+        const answer = this.resolveAnswerAcrossVersions((r.answers ?? {}) as Record<string, string>, ids);
+        return {
+          responseId: r.id,
+          respondentName: r.contactName,
+          contact: r.contact,
+          answer,
+          otherText: this.resolveOtherAcrossVersions((r.answers ?? {}) as Record<string, string>, ids),
+          answerAr: arabicAnswer(question, answer),
+          submittedAt: r.submittedAt.toISOString(),
+        };
+      }),
     };
   }
 
@@ -780,8 +793,13 @@ export class PublicSurveysService {
         questionText: q.questionText,
         answerType: q.answerType,
         answerOptions: q.answerOptions,
-        answer: rawAnswers[q.questionId] ?? null,
+        // Always a string (a list or number answer is joined the same way
+        // the per-question page does), so no screen trips over its type.
+        answer: this.resolveAnswerAcrossVersions(rawAnswers, [q.questionId]),
         otherText: this.resolveOtherAcrossVersions(rawAnswers, [q.questionId]),
+        questionTextAr: q.questionTextAr,
+        answerOptionsAr: q.answerOptionsAr,
+        answerAr: arabicAnswer(q, this.resolveAnswerAcrossVersions(rawAnswers, [q.questionId])),
       }));
     return { ...this.toResponseSummary(row), answers };
   }

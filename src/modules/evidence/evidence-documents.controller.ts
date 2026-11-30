@@ -23,7 +23,7 @@ import { boundedJsonObject, boundedStrings } from "../../common/validation/bound
 // Free-form summary edits are stored as JSON; cap what one edit may carry.
 const MAX_SUMMARY_JSON_BYTES = 200_000;
 import { RateLimit } from "../../common/guards/rate-limit.guard";
-import { RequirePermission } from "../../common/guards/permission.guard";
+import { RequireAnyPermission, RequirePermission } from "../../common/guards/permission.guard";
 import { EvidenceDocumentsService } from "./evidence-documents.service";
 import { DocumentSummaryService, DocumentSummaryOutputJson } from "./document-summary.service";
 import { requiredBoolean } from "../../common/validation/bounded";
@@ -140,7 +140,9 @@ export class EvidenceDocumentsController {
   }
 
   @Patch(":id/inclusion")
-  @RequirePermission("dataCollection", "write")
+  // UAT PRI-03 — the Data Analyst generates and confirms the document
+  // summaries, so they also choose which ones go into the Combined Report.
+  @RequireAnyPermission(["dataCollection", "write"], ["priorityScoring", "write"])
   async toggleInclusion(
     @Param("id", new UuidParamPipe()) id: string,
     @Body("isIncluded") isIncluded: boolean,

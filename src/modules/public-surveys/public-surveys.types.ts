@@ -84,6 +84,12 @@ export interface SurveyResponseAnswer {
   answer: string | null;
   /** UAT SVB-07: the respondent's own words when they chose "Other". */
   otherText?: string | null;
+  /** UAT SVB-07: the survey's Arabic version of the question and its
+   *  options (positionally parallel to answerOptions), and the answer in
+   *  that Arabic wording — null where no Arabic version exists. */
+  questionTextAr?: string | null;
+  answerOptionsAr?: string[] | null;
+  answerAr?: string | null;
 }
 
 export interface SurveyResponseDetail extends SurveyResponseSummary {
@@ -102,12 +108,16 @@ export interface QuestionResponseRow {
   answer: string | null;
   /** UAT SVB-07: the respondent's own words when they chose "Other". */
   otherText?: string | null;
+  /** UAT SVB-07: the answer in the survey's Arabic option wording. */
+  answerAr?: string | null;
   submittedAt: string;
 }
 
 export interface QuestionResponseListResult {
   questionId: string;
   questionText: string;
+  /** UAT SVB-07: the survey's Arabic version of the question. */
+  questionTextAr?: string | null;
   answerType: string;
   items: QuestionResponseRow[];
   total: number;

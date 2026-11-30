@@ -379,6 +379,10 @@ export class PriorityV2Service {
       urgency: string | null;
       score: {
         overallScore: number;
+        // UAT PRI-02: the severity (0–100, high = urgent) the level is banded
+        // from, so the number shown next to a tier agrees with it
+        // (Critical ≥ 80, High ≥ 70, Medium ≥ 40).
+        severityScore: number;
         level: 'critical' | 'high' | 'medium' | 'low';
         overrideReason: string | null;
         scoredAt: string;
@@ -508,9 +512,15 @@ export class PriorityV2Service {
           // rollup when both exist — it's the more authoritative, directly
           // reviewer-approved number for this exact Need.
           const priorityScore = latestApprovedScoreByNeedId.get(need.id);
+          const villageSeverity = assessment
+            ? Math.round((100 - Number(assessment.priorityScore)) * 10) / 10
+            : null;
           const score = priorityScore
             ? {
                 overallScore: priorityScore.overrideScore ?? priorityScore.overallScore,
+                // A Need's own score is already a severity, and its level is
+                // banded from this same number.
+                severityScore: priorityScore.overrideScore ?? priorityScore.overallScore,
                 // Banded from the number actually shown, not from the stored
                 // `level`. That column is the engine's band for the COMPUTED
                 // score and is deliberately never rewritten (AC 5 - the two
@@ -534,13 +544,15 @@ export class PriorityV2Service {
             : assessment
               ? {
                   overallScore: Math.round(Number(assessment.priorityScore) * 10) / 10,
-                  level: (assessment.overrideApplied
-                    ? 'critical'
-                    : assessment.priorityStatus.toLowerCase()) as
-                    | 'critical'
-                    | 'high'
-                    | 'medium'
-                    | 'low',
+                  // The rollup is a performance figure (low = urgent); its
+                  // severity is the complement. Banding that severity on the
+                  // same tiers as a Need's own score keeps number and level in
+                  // agreement (UAT PRI-02: "16 = Critical" was a performance 16
+                  // shown beside the rollup's own, differently-scaled band).
+                  severityScore: villageSeverity as number,
+                  level: assessment.overrideApplied
+                    ? ('critical' as const)
+                    : mapPriorityLevel(villageSeverity as number, false, thresholds),
                   overrideReason: assessment.overrideReason,
                   scoredAt: assessment.calculatedAt.toISOString(),
                   source: 'villageRollup' as const,
