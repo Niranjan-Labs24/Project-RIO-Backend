@@ -68,6 +68,9 @@ function setup() {
     },
     responseSeverityScore: { findMany: vi.fn().mockResolvedValue([]) },
     responseAnswer: { findMany: vi.fn().mockResolvedValue([]) },
+    // FR-023: whether the survey asks SOC-05, and each respondent's groups.
+    surveyQuestion: { count: vi.fn().mockResolvedValue(0) },
+    surveyResponse: { findMany: vi.fn().mockResolvedValue([]) },
     scoringLookup: {
       findFirst: vi.fn().mockResolvedValue(null),
       findMany: vi.fn().mockResolvedValue([]),
@@ -139,30 +142,47 @@ describe('PriorityService.score', () => {
     expect(tx.scoreRollup.findMany).not.toHaveBeenCalled();
   });
 
-  it('flags equity when segments differ a lot, ignoring small segments', async () => {
+  // RIO-FR-023 — equity is checked per KPI, between groups of at least 5
+  // respondents; disability is "not available" when the survey has no SOC-05.
+  const kpiBank = [
+    { questionId: 'q1', kpi: 'HLT-01', kpiAr: null, indicator: 'HLT', subDomain: null, domain: 'Health', feedsKpiAnchor: null },
+  ];
+  const people = (prefix: string, gender: string, ageBracket: string | null, score: number, n: number) =>
+    Array.from({ length: n }, (_, i) => ({ id: `${prefix}${i}`, gender, ageBracket, score }));
+  const answers = (list: Array<{ id: string; score: unknown }>) =>
+    list.map((p) => ({ questionId: 'q1', surveyResponseId: p.id, severityScore: p.score, scoreStatus: 'SCORED' }));
+
+  it('flags equity on a KPI when gender groups differ a lot, ignoring small groups', async () => {
     const { svc, tx } = setup();
-    const rows = (gender: string, ageBracket: string | null, severityScore: unknown, n: number) =>
-      Array.from({ length: n }, () => ({ severityScore, surveyResponse: { gender, ageBracket } }));
+    tx.question.findMany.mockResolvedValue(kpiBank);
+    const all = [
+      ...people('f', 'female', null, 90, 6),
+      ...people('m', 'male', null, 10, 6),
+      ...people('o', 'other', '65+', 5, 2),
+    ];
     tx.responseSeverityScore.findMany.mockResolvedValue([
-      ...rows('female', null, 90, 6),
-      ...rows('male', null, 10, 6),
-      ...rows('other', '65+', 5, 2),
-      { severityScore: 'NaN', surveyResponse: { gender: 'female', ageBracket: null } },
-      { severityScore: 3, surveyResponse: null },
+      ...answers(all),
+      ...answers([{ id: 'f0', score: 'NaN' }]), // not a number: ignored
+      ...answers([{ id: 'unknown', score: 3 }]), // no respondent row: no group
     ]);
+    tx.surveyResponse.findMany.mockResolvedValue(all.map(({ id, gender, ageBracket }) => ({ id, gender, ageBracket })));
     await asActor(() => svc.score('n1'));
     const data = tx.priorityScore.create.mock.calls[0]![0].data;
     expect(data.equityFlagged).toBe(true);
+    expect(data.factors.equity.kpis[0]).toMatchObject({
+      kpi: 'HLT-01',
+      gender: { status: 'flagged', gap: 80 },
+      age: { status: 'insufficient_data' },
+    });
+    expect(data.factors.equity.disabilityAvailable).toBe(false);
   });
 
-  it('does not flag equity with fewer than two large segments', async () => {
+  it('does not flag equity with fewer than two large groups', async () => {
     const { svc, tx } = setup();
-    tx.responseSeverityScore.findMany.mockResolvedValue(
-      Array.from({ length: 6 }, () => ({
-        severityScore: 5,
-        surveyResponse: { gender: 'female', ageBracket: null },
-      })),
-    );
+    tx.question.findMany.mockResolvedValue(kpiBank);
+    const all = people('f', 'female', null, 5, 6);
+    tx.responseSeverityScore.findMany.mockResolvedValue(answers(all));
+    tx.surveyResponse.findMany.mockResolvedValue(all.map(({ id, gender, ageBracket }) => ({ id, gender, ageBracket })));
     await asActor(() => svc.score('n1'));
     expect(tx.priorityScore.create.mock.calls[0]![0].data.equityFlagged).toBe(false);
   });
