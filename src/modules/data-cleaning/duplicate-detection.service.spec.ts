@@ -67,4 +67,22 @@ describe('DuplicateDetectionService.reconcileCrossOrgLiteral', () => {
     expect(executeRaw.mock.calls[0]).toContainEqual(['x1']);
     expect(executeRaw.mock.calls[0]).toContainEqual([0.2]);
   });
+
+  it('scores on the title and the statement together, not the higher of the two (UAT DQ-10)', async () => {
+    const queryRaw = vi.fn().mockResolvedValue([]);
+    const tenant = {
+      runAsSupervisor: async (fn: (tx: unknown) => unknown) => fn({ $queryRaw: queryRaw }),
+      runAsSupervisorWrite: async (fn: (tx: unknown) => unknown) => fn({ $executeRaw: vi.fn() }),
+    };
+    const svc = new DuplicateDetectionService(tenant as never, {} as never);
+    await svc.reconcileCrossOrgLiteral(0.85, 'admin-1');
+    const score = queryRaw.mock.calls[0]!
+      .slice(1)
+      .map((v) => (v as { sql?: string }).sql ?? '')
+      .join(' ');
+    expect(score).not.toMatch(/GREATEST/);
+    expect(score).toMatch(/similarity\(rio_fold_text\(a\.title\), rio_fold_text\(b\.title\)\)/);
+    expect(score).toMatch(/similarity\(rio_fold_text\(a\.statement\), rio_fold_text\(b\.statement\)\)/);
+    expect(score).toMatch(/\/ 2\.0/);
+  });
 });

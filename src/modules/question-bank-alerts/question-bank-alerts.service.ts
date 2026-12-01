@@ -2,7 +2,8 @@ import { ROLE_KEYS } from '../../rbac/role-keys';
 import { Injectable } from "@nestjs/common";
 import { TenantPrismaService } from "../../tenancy/tenant-prisma.service";
 import { getOrgStore } from "../../tenancy/org-context";
-import type { QuestionBankAlert, QuestionBankAlertChangeKind } from "./question-bank-alerts.types";
+import type { QuestionBankAlert } from "./question-bank-alerts.types";
+import { questionChangeKinds } from "../questions/question-change-kind";
 
 // methodologyQuestionBank:read is held far more broadly than the reviewer
 // (Research Officer, Field Researcher, Data Analyst, read_only_viewer and
@@ -42,17 +43,19 @@ export class QuestionBankAlertsService {
   }
 
   private async listPendingAlerts(): Promise<QuestionBankAlert[]> {
-    const rows = await this.tenant.runAsSupervisor((tx) =>
-      tx.question.findMany({
+    const { rows, kinds } = await this.tenant.runAsSupervisor(async (tx) => {
+      const rows = await tx.question.findMany({
         where: { approvalStatus: "pending_approval" },
         orderBy: { submittedAt: "asc" },
-      }),
-    );
+      });
+      // UAT NEW-01 — what each request asks the reviewer to approve.
+      return { rows, kinds: await questionChangeKinds(tx, rows) };
+    });
 
     return rows.map((r) => ({
       id: `${r.id}:pending`,
       type: "question_pending_approval" as const,
-      changeKind: this.changeKindFor(r),
+      changeKind: kinds.get(r.id) ?? "edited",
       questionRowId: r.id,
       questionId: r.questionId,
       questionText: r.questionText,
@@ -95,17 +98,5 @@ export class QuestionBankAlertsService {
       reviewedAt: r.reviewedAt!.toISOString(),
       rejectionReason: r.rejectionReason,
     }));
-  }
-
-  // Derived straight off the pending row itself, no extra lookup: a brand
-  // new question has no previousVersionId; everything else is an edit of an
-  // existing one, and isActive tells apart a plain edit from a
-  // deactivate/reactivate request (the only two mutations that ever flip it).
-  private changeKindFor(r: {
-    previousVersionId: string | null;
-    isActive: boolean;
-  }): QuestionBankAlertChangeKind {
-    if (r.previousVersionId === null) return "created";
-    return r.isActive ? "edited" : "deactivated";
   }
 }

@@ -62,11 +62,12 @@ export function needClassificationTaskFor(locale: 'en' | 'ar'): AiTask<NeedClass
   if (locale !== 'ar') return NEED_CLASSIFICATION_TASK;
   return {
     ...NEED_CLASSIFICATION_TASK,
-    promptVersion: 'need-classification-v2-ar',
+    promptVersion: 'need-classification-v3-ar',
     systemPrompt: `${NEED_CLASSIFICATION_TASK.systemPrompt}
 
 OUTPUT LANGUAGE — ARABIC:
 - Write the rationale in Modern Standard Arabic.
+- Call a domain «المجال» and a sub-domain «المجال الفرعي» — never «النطاق» (UAT GEN-15).
 - Keep "domain" and "subDomain" exactly as their English "name" in the list — never translate them.
 - Keep the JSON keys exactly as the schema names them.`,
   };
