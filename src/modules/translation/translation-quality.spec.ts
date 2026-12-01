@@ -95,3 +95,33 @@ describe('rejectTranslation', () => {
     expect(rejectTranslation('Water', '   ', 'ar')).toBe('EMPTY');
   });
 });
+
+// UAT GEN-15 (30 Nov retest) — approved terms «المجال» / «المجال الفرعي».
+describe('localizeEnumWords: domain terms', () => {
+  const source =
+    'All of which fall under the sub-domain of Primary Healthcare Access. The statement clearly aligns with the Health domain.';
+
+  it('writes «المجال» / «المجال الفرعي» where the translation said «النطاق»', () => {
+    const translated =
+      'والتي تندرج جميعها تحت النطاق الفرعي للوصول إلى الرعاية الصحية الأولية. ويتوافق البيان مع نطاق الصحة.';
+    expect(localizeEnumWords(translated, 'ar', source)).toBe(
+      'والتي تندرج جميعها تحت المجال الفرعي للوصول إلى الرعاية الصحية الأولية. ويتوافق البيان مع مجال الصحة.',
+    );
+  });
+
+  it('keeps attached prefixes and plural forms', () => {
+    expect(localizeEnumWords('بالنطاق وللنطاق والنطاقات ونطاقين', 'ar', 'domains')).toBe(
+      'بالمجال وللمجال والمجالات ومجالين',
+    );
+  });
+
+  it('leaves «نطاق» alone when the source is not about a domain', () => {
+    const scope = 'يقع هذا خارج نطاق الدراسة.';
+    expect(localizeEnumWords(scope, 'ar', 'This is outside the scope of the study.')).toBe(scope);
+    expect(localizeEnumWords(scope, 'ar')).toBe(scope);
+  });
+
+  it('does not touch words that merely contain the letters', () => {
+    expect(localizeEnumWords('المنطاقة', 'ar', 'domain')).toBe('المنطاقة');
+  });
+});

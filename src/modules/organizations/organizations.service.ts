@@ -16,6 +16,7 @@ import { StudyConfigService } from '../study-config/study-config.service';
 import { GeographyService } from '../geography/geography.service';
 import { NicRegistryService } from '../nic-registry/nic-registry.service';
 import { auditFieldLabel } from '../audit/audit-field-labels';
+import { latestDeactivationReason } from './deactivation-reason';
 import { toSaudiMobileE164 } from '../../common/validation/saudi-mobile';
 import {
   organizationLifecycleStatus,
@@ -387,6 +388,11 @@ export class OrganizationsService {
     });
 
     const lastSignIn = (await this.lastSignInByOrgId([row.id])).get(row.id) ?? null;
+    // UAT ORG-10 (30 Nov retest) — the reason it was deactivated, shown on
+    // this page. Only an inactive organisation has one.
+    const deactivationReason = row.isActive
+      ? null
+      : await this.tenant.runAsSupervisor((tx) => latestDeactivationReason(tx, row.id));
 
     return {
       ...this.withLifecycle(this.toOrganization(this.toOrgRow(row)), lastSignIn),
@@ -396,6 +402,7 @@ export class OrganizationsService {
       reportCount: row._count.reports,
       ngoAdminName: row.users[0]?.name ?? null,
       ngoAdminEmail: row.users[0]?.email ?? null,
+      deactivationReason,
     };
   }
 
@@ -450,6 +457,15 @@ export class OrganizationsService {
       tx.organisation.findUnique({ where: { id } }),
     );
     if (!current) throw new NotFoundException({ error: { code: 'ORG_NOT_FOUND', message: 'Organization not found' } });
+    // UAT ORG-10 (30 Nov retest) — deactivating needs a reason: it is shown
+    // on the organisation page and to the organisation's users when they try
+    // to sign in.
+    const reason = payload.reason?.trim() || null;
+    if (!payload.isActive && !reason) {
+      throw new BadRequestException({
+        error: { code: 'DEACTIVATION_REASON_REQUIRED', message: 'Enter the reason for deactivating this organization.' },
+      });
+    }
 
     await this.tenant.runAsOrg(id, (tx) =>
       tx.organisation.update({
@@ -465,7 +481,7 @@ export class OrganizationsService {
       entityId: current.id,
       entityLabel: current.name,
       organizationId: current.id,
-      metadata: payload.reason ? { reason: payload.reason } : undefined,
+      metadata: reason ? { reason } : undefined,
     });
 
     return this.getById(id);

@@ -200,7 +200,7 @@ export class TranslationService {
 
     const cacheKey = this.cacheKeyFor(sourceLocale, targetLocale, text);
     const cached = await this.prisma.translationCache.findUnique({ where: { cacheKey } });
-    const cachedText = cached && localizeEnumWords(cached.translatedText, targetLocale);
+    const cachedText = cached && localizeEnumWords(cached.translatedText, targetLocale, text);
     // Re-checked on read: an entry cached before a quality rule existed is
     // treated as a miss rather than served forever.
     if (cachedText && !rejectTranslation(text, cachedText, targetLocale)) {
@@ -225,7 +225,7 @@ export class TranslationService {
     let translatedText: string;
     try {
       const { response } = await this.ai.run(task, text);
-      translatedText = localizeEnumWords(response.translatedText, targetLocale);
+      translatedText = localizeEnumWords(response.translatedText, targetLocale, text);
     } catch (err) {
       // Best-effort: a translation failure (AI down, rate-limited, not
       // configured) falls back to showing the original text rather than
@@ -394,7 +394,7 @@ export class TranslationService {
     for (const row of rows) {
       const source = byKey.get(row.cacheKey);
       if (source === undefined) continue;
-      const translated = localizeEnumWords(row.translatedText, targetLocale);
+      const translated = localizeEnumWords(row.translatedText, targetLocale, source);
       if (rejectTranslation(source, translated, targetLocale)) continue;
       out.set(source, translated);
     }

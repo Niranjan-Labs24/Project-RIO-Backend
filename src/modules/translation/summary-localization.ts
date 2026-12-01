@@ -189,7 +189,7 @@ export async function translateBatch(
   batch.forEach((text, i) => {
     const raw = translations[i];
     if (typeof raw !== 'string') return;
-    const candidate = localizeEnumWords(raw, target);
+    const candidate = localizeEnumWords(raw, target, text);
     const rejection = rejectTranslation(text, candidate, target);
     if (rejection) {
       logger.warn(`Summary translation segment rejected (${rejection}).`);

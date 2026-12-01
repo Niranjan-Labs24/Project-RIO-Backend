@@ -39,7 +39,7 @@ export function buildContentTranslationTask(
   const targetName = LANGUAGE_NAMES[targetLocale];
   return {
     name: `content-translation-${sourceLocale}-${targetLocale}`,
-    promptVersion: 'content-translation-v1',
+    promptVersion: 'content-translation-v2',
     model: 'gemini-2.5-flash',
     modelVersion: 'v1',
     temperature: 0,
@@ -53,7 +53,11 @@ RULES:
 3. Preserve numbers, dates, proper nouns (place names, organisation names, person names) and technical terms exactly — transliterate a proper noun if it has no established translation, never invent one. Keep every number written as digits, exactly as in the source — never spell a number out as a word or fold it into a dual/plural form (e.g. "2 valid responses" stays "2 إجابة صالحة", not "إجابتين صالحتين").
 4. Match the register of the source (a short label stays a short label; a full sentence stays a full sentence).
 5. The input may be a MIX of ${sourceName} and ${targetName} (e.g. a system-generated title that already embeds a ${targetName} name inside a ${sourceName} template, such as "Individual Survey Report — Survey: <a name already in ${targetName}>"). Translate only the ${sourceName} portions into ${targetName}; leave any part already written in ${targetName} exactly as it is, in its original position, untouched.
-6. If the source text is already entirely in ${targetName}, or contains no translatable content (e.g. it is only a number, a code, or punctuation), return it unchanged.
+6. If the source text is already entirely in ${targetName}, or contains no translatable content (e.g. it is only a number, a code, or punctuation), return it unchanged.${
+      targetLocale === 'ar'
+        ? '\n7. Approved terms (UAT GEN-15): a methodology "domain" is «المجال» and a "sub-domain" is «المجال الفرعي» (plural «المجالات» / «المجالات الفرعية»). Never use «النطاق» for either.'
+        : ''
+    }
 
 Return valid JSON only.`,
     responseSchema: {

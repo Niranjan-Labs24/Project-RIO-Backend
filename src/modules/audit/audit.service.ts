@@ -1,6 +1,7 @@
 import { toJson } from '../../common/prisma/json';
 import { formatRiyadhTime, toCsv, type ExportTable } from '../../common/export/tabular-export';
 import type { SupportedLocale } from '../translation/translation.types';
+import { auditActionLabel, auditEntityLabel } from './audit-export-labels';
 import { Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { Prisma } from '../../generated/prisma';
 import { TenantPrismaService } from '../../tenancy/tenant-prisma.service';
@@ -19,6 +20,17 @@ import type {
 const AUDIT_EXPORT_HEADERS: Record<SupportedLocale, string[]> = {
   en: ['Date & time (Riyadh)', 'User', 'User email', 'Action', 'Record type', 'Record', 'Reference', 'IP address'],
   ar: ['التاريخ والوقت (الرياض)', 'المستخدم', 'البريد الإلكتروني للمستخدم', 'الإجراء', 'نوع السجل', 'السجل', 'المرجع', 'عنوان IP'],
+};
+
+/** UAT AUD-03 — the export reads the log in pages of this size... */
+const AUDIT_EXPORT_PAGE = 5000;
+/** ...up to this many rows; past it the file says it was cut short. */
+const AUDIT_EXPORT_MAX_ROWS = 100_000;
+const AUDIT_EXPORT_TRUNCATED_NOTE: Record<SupportedLocale, (shown: number, total: number) => string> = {
+  en: (shown, total) =>
+    `Export limit reached: the first ${shown} of ${total} events are included. Narrow the dates or filters to export the rest.`,
+  ar: (shown, total) =>
+    `تم بلوغ حد التصدير: يتضمن الملف أول ${shown} من ${total} حدثًا. ضيّق نطاق التاريخ أو عوامل التصفية لتصدير الباقي.`,
 };
 
 
@@ -137,10 +149,8 @@ export class AuditService {
   }
 
   /**
-   * Same filters as list(), no pagination cap beyond a hard export ceiling
-   * (5000 rows) — CSV today; PDF/Excel return the same placeholder-stub
-   * contract Reports export uses (see reports.placeholder.ts) so a future
-   * real renderer swap doesn't change the response shape.
+   * Same filters as list(), every matching row up to AUDIT_EXPORT_MAX_ROWS
+   * (see exportTable), as CSV.
    */
   async exportCsv(opts: AuditQuery, locale: SupportedLocale = 'en'): Promise<string> {
     return toCsv(await this.exportTable(opts, locale));
@@ -151,22 +161,39 @@ export class AuditService {
    * .xlsx by the controller. Column names say what each column is, in the
    * reader's language, and the time is shown in Saudi time, readable.
    */
-  async exportTable(opts: AuditQuery, locale: SupportedLocale = 'en'): Promise<ExportTable> {
-    const { logs, actors } = await this.query(opts, 5000, 0);
-    const events = this.mapRows(logs, actors);
-    return {
-      headers: AUDIT_EXPORT_HEADERS[locale],
-      rows: events.map((e) => [
-        formatRiyadhTime(e.createdAt),
-        e.actor?.name ?? '',
-        e.actor?.email ?? '',
-        e.action,
-        e.entityType,
-        e.entityLabel,
-        e.sourceRef ?? '',
-        e.ipAddress ?? '',
-      ]),
-    };
+  async exportTable(
+    opts: AuditQuery,
+    locale: SupportedLocale = 'en',
+    maxRows: number = AUDIT_EXPORT_MAX_ROWS,
+  ): Promise<ExportTable> {
+    // UAT AUD-03 (30 Nov retest) — every matching row, read in pages. The
+    // export used to stop at 5,000 rows without saying so (UAT: 5,000 of
+    // 6,866). A ceiling remains so one request can't exhaust memory; when it
+    // is reached, the file ends with a row that says so.
+    const events: AuditEvent[] = [];
+    let total = 0;
+    for (let offset = 0; offset < maxRows; offset += AUDIT_EXPORT_PAGE) {
+      const limit = Math.min(AUDIT_EXPORT_PAGE, maxRows - offset);
+      const page = await this.query(opts, limit, offset);
+      total = page.total;
+      events.push(...this.mapRows(page.logs, page.actors));
+      if (page.logs.length < limit) break;
+    }
+    const rows = events.map((e) => [
+      formatRiyadhTime(e.createdAt),
+      e.actor?.name ?? '',
+      e.actor?.email ?? '',
+      // In the reader's language — the Arabic file kept "login"/"user".
+      auditActionLabel(e.action, locale),
+      auditEntityLabel(e.entityType, locale),
+      e.entityLabel,
+      e.sourceRef ?? '',
+      e.ipAddress ?? '',
+    ]);
+    if (total > events.length) {
+      rows.push([AUDIT_EXPORT_TRUNCATED_NOTE[locale](events.length, total), '', '', '', '', '', '', '']);
+    }
+    return { headers: AUDIT_EXPORT_HEADERS[locale], rows };
   }
 
   private async query(
@@ -206,7 +233,10 @@ export class AuditService {
       // `total` counts every match, ignoring limit/offset — the client needs
       // it to render page counts now that filtering happens here.
       const [logs, total] = await Promise.all([
-        tx.auditLog.findMany({ where: effectiveWhere, orderBy: { createdAt: 'desc' }, take: limit, skip: offset }) as Promise<AuditRow[]>,
+        // `id` breaks ties between events logged in the same instant, so
+        // paging (the screens, and the export's pages) never repeats or
+        // skips a row.
+        tx.auditLog.findMany({ where: effectiveWhere, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: limit, skip: offset }) as Promise<AuditRow[]>,
         tx.auditLog.count({ where: effectiveWhere }),
       ]);
       const actors = await this.loadActors(logs);

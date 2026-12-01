@@ -29,6 +29,7 @@ import type {
 } from './auth.contract';
 import { SmsService } from '../../sms/sms.service';
 import { toSaudiMobileE164 } from '../../common/validation/saudi-mobile';
+import { latestDeactivationReason } from '../organizations/deactivation-reason';
 
 const PASSWORD_RESET_TTL_MINUTES = 30;
 // RIO MFA — same TTL/attempt budget as CitizenService's OTP challenge,
@@ -132,7 +133,19 @@ export class AuthService {
     }
 
     if (!found.org.isActive) {
-      throw new ForbiddenException({ error: { code: 'ORG_INACTIVE', message: 'This organization is not active' } });
+      // UAT ORG-10 (30 Nov retest) — the organisation's users see why it is
+      // inactive. Only after their password was verified (above), so the
+      // reason is never shown to someone who doesn't belong to it.
+      const reason = await this.tenant.runAsOrg(found.org.id, (tx) =>
+        latestDeactivationReason(tx, found.org.id),
+      );
+      throw new ForbiddenException({
+        error: {
+          code: 'ORG_INACTIVE',
+          message: 'This organization is not active',
+          ...(reason ? { details: { reason } } : {}),
+        },
+      });
     }
 
     await this.tenant.runAsOrg(found.org.id, (tx) =>

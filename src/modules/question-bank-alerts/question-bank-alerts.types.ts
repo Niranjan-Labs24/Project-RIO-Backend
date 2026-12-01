@@ -1,8 +1,8 @@
-// "reactivated" isn't distinguishable from a plain "edited" from the pending
-// row alone (both carry isActive:true, deactivatedAt:null) — not worth an
-// extra lookup for a case nobody asked to be alerted on; it just reads as
-// "edited", which is accurate as far as it goes.
-export type QuestionBankAlertChangeKind = "created" | "edited" | "deactivated";
+import type { QuestionChangeKind } from "../questions/question-change-kind";
+
+// UAT NEW-01 (30 Nov retest) — what the request asks the reviewer to approve,
+// including a reactivation (read against the version it replaces).
+export type QuestionBankAlertChangeKind = QuestionChangeKind;
 
 export interface QuestionBankPendingAlert {
   id: string;
