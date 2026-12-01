@@ -1,3 +1,4 @@
+import type { CriticalKpi } from "../priority/priority-methodology";
 export type SlaAlertStatus = "pending" | "at_risk" | "breached";
 
 // Several queues share this same alert shape, but only one caller ever sees
@@ -99,6 +100,8 @@ export interface SlaAlert {
   dueAt: string;
   status: SlaAlertStatus;
   comments?: string | null;
+  /** priority_approval only (RIO-FR-022 b): KPIs at or above the Critical threshold. */
+  criticalKpis?: CriticalKpi[];
 }
 
 export interface SlaConfig {

@@ -1989,6 +1989,19 @@ model PriorityScore {
   overrideReason String?   @map("override_reason")
   overriddenBy   String?   @map("overridden_by") @db.Uuid
   overriddenAt   DateTime? @map("overridden_at") @db.Timestamptz(6)
+  // RIO-FR-022 (c) — the reviewer raising the level by hand (e.g. after a
+  // Critical KPI alert). `level` above keeps the engine's level; this is the
+  // reviewer's, with its mandatory reason (CHECK constraint in the migration).
+  levelOverride       PriorityLevel? @map("level_override")
+  levelOverrideReason String?        @map("level_override_reason")
+  levelOverriddenBy   String?        @map("level_overridden_by") @db.Uuid
+  levelOverriddenAt   DateTime?      @map("level_overridden_at") @db.Timestamptz(6)
+  // RIO-FR-023 (b) — the Data Analyst's value for the equity flag when it
+  // differs from the automatic one (`equityFlagged`), with its mandatory reason.
+  equityFlagAnalyst    Boolean?  @map("equity_flag_analyst")
+  equityOverrideReason String?   @map("equity_override_reason")
+  equityOverriddenBy   String?   @map("equity_overridden_by") @db.Uuid
+  equityOverriddenAt   DateTime? @map("equity_overridden_at") @db.Timestamptz(6)
   cycleNote    String?       @map("cycle_note") @db.VarChar(200)
   scoredAt     DateTime      @default(now()) @map("scored_at") @db.Timestamptz(6)
   // Priority Scoring stays subject to reviewer approval, same as AI

@@ -8,6 +8,7 @@ import { TenantPrismaService } from '../../tenancy/tenant-prisma.service';
 import { Prisma } from '../../generated/prisma';
 import { getOrgStore, requireOrgId } from '../../tenancy/org-context';
 import { DEFAULT_THRESHOLDS, mapPriorityLevel, type ScoringThresholds } from './scoring';
+import { effectiveLevel, storedCriticalKpis, storedLevelSeverity, type CriticalKpi } from './priority-methodology';
 
 /**
  * Per-domain snapshot stored in VillagePriorityAssessment.domainComponents.
@@ -377,11 +378,12 @@ export class PriorityV2Service {
       // themes travel with the row rather than needing a second fetch per need.
       themes: string[];
       urgency: string | null;
+      criticalKpis: CriticalKpi[];
       score: {
         overallScore: number;
-        // UAT PRI-02: the severity (0–100, high = urgent) the level is banded
-        // from, so the number shown next to a tier agrees with it
-        // (Critical ≥ 80, High ≥ 70, Medium ≥ 40).
+        // RIO-FR-022 / UAT PRI-02: the severity (0–100, high = urgent) the
+        // level is banded from, so the number shown next to a tier agrees
+        // with it (Critical ≥ 80, High ≥ 70, Medium ≥ 40).
         severityScore: number;
         level: 'critical' | 'high' | 'medium' | 'low';
         overrideReason: string | null;
@@ -439,7 +441,7 @@ export class PriorityV2Service {
         // first — same semantics as PriorityService.listForOrg() already
         // uses for its (unused-by-any-UI) approved-score read path.
         tx.priorityScore.findMany({
-          where: { surveyLinkId: null, approvedAt: { not: null } },
+          where: { surveyLinkId: null },
           orderBy: { scoredAt: 'desc' },
         }),
         // Read here rather than through MethodologyConfigService: this method
@@ -479,9 +481,13 @@ export class PriorityV2Service {
           latestAssessmentBySurveyId.set(assessment.surveyId, assessment);
         }
       }
+      // Approved scores decide the row's number and level; the latest score
+      // of any status carries the Critical KPI alert (RIO-FR-022 b).
       const latestApprovedScoreByNeedId = new Map<string, (typeof priorityScores)[number]>();
+      const latestScoreByNeedId = new Map<string, (typeof priorityScores)[number]>();
       for (const score of priorityScores) {
-        if (!latestApprovedScoreByNeedId.has(score.needId)) {
+        if (!latestScoreByNeedId.has(score.needId)) latestScoreByNeedId.set(score.needId, score);
+        if (score.approvedAt !== null && !latestApprovedScoreByNeedId.has(score.needId)) {
           latestApprovedScoreByNeedId.set(score.needId, score);
         }
       }
@@ -512,15 +518,19 @@ export class PriorityV2Service {
           // rollup when both exist — it's the more authoritative, directly
           // reviewer-approved number for this exact Need.
           const priorityScore = latestApprovedScoreByNeedId.get(need.id);
+          const decidesByOverrideScore =
+            priorityScore !== undefined &&
+            priorityScore.overrideScore !== null &&
+            priorityScore.levelOverride === null;
           const villageSeverity = assessment
             ? Math.round((100 - Number(assessment.priorityScore)) * 10) / 10
             : null;
           const score = priorityScore
             ? {
                 overallScore: priorityScore.overrideScore ?? priorityScore.overallScore,
-                // A Need's own score is already a severity, and its level is
-                // banded from this same number.
-                severityScore: priorityScore.overrideScore ?? priorityScore.overallScore,
+                severityScore: decidesByOverrideScore
+                  ? (priorityScore.overrideScore as number)
+                  : (storedLevelSeverity(priorityScore.factors) ?? priorityScore.overallScore),
                 // Banded from the number actually shown, not from the stored
                 // `level`. That column is the engine's band for the COMPUTED
                 // score and is deliberately never rewritten (AC 5 - the two
@@ -533,9 +543,12 @@ export class PriorityV2Service {
                 // Equity is passed as false for an override: that flag lifts a
                 // borderline COMPUTED score, and a reviewer who types a number
                 // has already made the judgement it stands in for.
+                //
+                // RIO-FR-022 (c) / FR-023 (b): a level the reviewer raised, or
+                // one re-read with the analyst's equity value, comes first.
                 level:
-                  priorityScore.overrideScore === null
-                    ? priorityScore.level
+                  priorityScore.levelOverride !== null || priorityScore.overrideScore === null
+                    ? effectiveLevel(priorityScore)
                     : mapPriorityLevel(priorityScore.overrideScore, false, thresholds),
                 overrideReason: priorityScore.overrideReason,
                 scoredAt: priorityScore.scoredAt.toISOString(),
@@ -549,10 +562,10 @@ export class PriorityV2Service {
                   // same tiers as a Need's own score keeps number and level in
                   // agreement (UAT PRI-02: "16 = Critical" was a performance 16
                   // shown beside the rollup's own, differently-scaled band).
+                  // RIO-FR-022 (c): a critical finding raises an alert, not the
+                  // level, so the domain override no longer forces "critical".
                   severityScore: villageSeverity as number,
-                  level: assessment.overrideApplied
-                    ? ('critical' as const)
-                    : mapPriorityLevel(villageSeverity as number, false, thresholds),
+                  level: mapPriorityLevel(villageSeverity as number, false, thresholds),
                   overrideReason: assessment.overrideReason,
                   scoredAt: assessment.calculatedAt.toISOString(),
                   source: 'villageRollup' as const,
@@ -566,6 +579,7 @@ export class PriorityV2Service {
             gapType: need.gapType,
             themes: need.themes ?? [],
             urgency: need.urgency ?? null,
+            criticalKpis: storedCriticalKpis(latestScoreByNeedId.get(need.id)?.factors ?? null),
             score,
           };
         });

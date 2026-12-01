@@ -1,3 +1,4 @@
+import type { CriticalKpi } from "./priority-methodology";
 export interface PriorityScoreRow {
   id: string;
   orgId: string;
@@ -13,6 +14,16 @@ export interface PriorityScoreRow {
   // time from PriorityService.score()'s equitySpread computation.
   equityFlagged: boolean;
   factors: unknown;
+  // RIO-FR-022 (c) — the reviewer's raised level, with its reason.
+  levelOverride: "critical" | "high" | "medium" | "low" | null;
+  levelOverrideReason: string | null;
+  levelOverriddenBy: string | null;
+  levelOverriddenAt: Date | null;
+  // RIO-FR-023 (b) — the Data Analyst's equity value, with its reason.
+  equityFlagAnalyst: boolean | null;
+  equityOverrideReason: string | null;
+  equityOverriddenBy: string | null;
+  equityOverriddenAt: Date | null;
   // RIO-FR-003 AC 5 — the reviewer's own number, kept beside the computed one
   // rather than replacing it. Null until someone disagrees.
   overrideScore: number | null;
@@ -33,7 +44,24 @@ export interface PriorityScore {
   // The normalized 0-100 severity score (Σ(response value × indicator
   // weight), normalized against the max possible weighted score).
   overallScore: number;
+  /** The level to show: the reviewer's raised level, else the level from
+   *  severity with the analyst's equity value, else the engine's level. */
   level: "critical" | "high" | "medium" | "low";
+  /** The engine's own level (severity + automatic equity flag). */
+  computedLevel: "critical" | "high" | "medium" | "low";
+  /** The level in use just before the reviewer raised it. */
+  levelBeforeOverride: "critical" | "high" | "medium" | "low";
+  levelOverride: "critical" | "high" | "medium" | "low" | null;
+  levelOverrideReason: string | null;
+  levelOverriddenAt: string | null;
+  /** RIO-FR-023 — automatic value, analyst value, and the one in use. */
+  equityFlagAuto: boolean;
+  equityFlagAnalyst: boolean | null;
+  equityFlag: boolean;
+  equityOverrideReason: string | null;
+  equityOverriddenAt: string | null;
+  /** RIO-FR-022 (b) — KPIs at or above the Critical threshold. */
+  criticalKpis: CriticalKpi[];
   gapType: string;
   // Explainable breakdown — one entry per indicator that fed this score,
   // so the frontend can show indicator/weight/response value/contribution
@@ -88,9 +116,13 @@ export interface PriorityDashboardEntry {
   // RIO-FR-003 AC 1 — shown in the list so an unset urgency is visible as a
   // gap in the score rather than only on the need page.
   urgency: string | null;
+  // RIO-FR-022 (b) — KPIs at or above the Critical threshold on the need's
+  // latest score. Shown whether or not that score is approved yet: it is an
+  // alert about the data, and it never changes the level by itself.
+  criticalKpis: CriticalKpi[];
   score: {
     overallScore: number;
-    // The severity (high = urgent) the level is banded from (UAT PRI-02).
+    // The severity (high = urgent) the level is banded from (RIO-FR-022, UAT PRI-02).
     severityScore: number;
     level: "critical" | "high" | "medium" | "low";
     overrideReason: string | null;

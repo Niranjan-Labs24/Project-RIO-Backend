@@ -65,6 +65,10 @@ export type AuditAction =
   // the recurrence factor, so a change here moves priority rankings.
   | 'extract_need_themes'
   | 'override_priority_score'
+  // RIO-FR-022 c and RIO-FR-023 b: a reviewer raising a need level, and the
+  // Data Analyst changing the automatic equity flag. Both carry a reason.
+  | 'raise_priority_level'
+  | 'override_equity_flag'
   // RIO-FR-002 AC 4 — "reviewer decision is logged". Two actions, not one:
   // review_cleaning_flag records the DECISION (accept or reject, with the
   // reviewer note), apply_standardization records that a value was actually

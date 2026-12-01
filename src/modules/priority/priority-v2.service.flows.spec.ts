@@ -174,6 +174,10 @@ describe('PriorityV2Service.listForOrg', () => {
         overallScore: 20,
         level: 'low',
         overrideReason: 'why',
+        levelOverride: null,
+        equityFlagged: false,
+        equityFlagAnalyst: null,
+        factors: {},
         scoredAt: at('2026-02-04'),
       },
       {
@@ -182,6 +186,10 @@ describe('PriorityV2Service.listForOrg', () => {
         overallScore: 5,
         level: 'low',
         overrideReason: null,
+        levelOverride: null,
+        equityFlagged: false,
+        equityFlagAnalyst: null,
+        factors: {},
         scoredAt: at('2026-01-04'),
       },
       {
@@ -190,6 +198,10 @@ describe('PriorityV2Service.listForOrg', () => {
         overallScore: 55,
         level: 'high',
         overrideReason: null,
+        levelOverride: null,
+        equityFlagged: false,
+        equityFlagAnalyst: null,
+        factors: {},
         scoredAt: at('2026-02-05'),
       },
     ]);

@@ -37,7 +37,9 @@ export const DEFAULT_PRIORITY_FACTOR_SCALES: PriorityFactorScales = {
   affectedPopulation: { floor: 0, ceiling: 1000 },
   geographicCoverage: { floor: 1, ceiling: 10 },
   frequency: { floor: 1, ceiling: 20 },
-  equitySpreadThreshold: 50,
+  // RIO-FR-023 (client, 30 Nov 2026): a 20-point gap between groups. 50 would
+  // almost never trigger on a 0-100 scale. Editable on the Thresholds tab.
+  equitySpreadThreshold: 20,
   strategicAxes: [
     { key: "non_profit_empowerment", label: "Non-profit sector empowerment", value: 100,
       domains: ["Governance & Services"],

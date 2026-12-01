@@ -85,3 +85,8 @@ overrides:
   # a ReDoS in Schema.TemplateLiteral (GHSA-7589-6fvf-x4pw). Fixed in 3.22.1;
   # scoped to @prisma/config's own edge and capped at 3.x, as above.
   '@prisma/config>effect': '>=3.22.1 <4.0.0'
+  # cross-spawn below 7.1.0 allows command injection on Windows when spawning
+  # batch files (GHSA-ghv9-86vm-4v8m). The production path is prisma's own
+  # dev tooling (prisma > @prisma/dev > foreground-child); execa and ESLint
+  # use it too. Fixed in 7.1.0, within the same major; capped at 7.x, as above.
+  cross-spawn: '>=7.1.0 <8.0.0'

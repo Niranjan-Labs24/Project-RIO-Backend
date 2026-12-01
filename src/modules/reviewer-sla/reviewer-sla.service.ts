@@ -1,3 +1,4 @@
+import { storedCriticalKpis } from "../priority/priority-methodology";
 import { Injectable } from "@nestjs/common";
 import { ConfigService } from "../../config/config.service";
 import { TenantPrismaService } from "../../tenancy/tenant-prisma.service";
@@ -40,6 +41,14 @@ export class ReviewerSlaService {
       slaHours: this.config.reviewerSlaHours,
       pollIntervalMs: this.config.reviewerSlaPollIntervalMs,
     };
+  }
+
+  // UAT FR-022/023 retest: a reviewer item is due SLA hours after it
+  // arrives (Due = Created + 48h), never at the moment it arrives — that made
+  // every item look late on arrival. Only the due date shown changes here;
+  // each queue keeps its own status rule (see the notes on each list below).
+  private dueAfterSla(createdAt: Date): Date {
+    return new Date(createdAt.getTime() + this.config.reviewerSlaHours * 60 * 60 * 1000);
   }
 
   async listAlerts(): Promise<SlaAlert[]> {
@@ -261,7 +270,7 @@ export class ReviewerSlaService {
         needStatement: report.studyId ? (studyById.get(report.studyId)?.title ?? null) : null,
         touchpoint: "report_approval",
         createdAt: confirmedAt.toISOString(),
-        dueAt: confirmedAt.toISOString(),
+        dueAt: this.dueAfterSla(confirmedAt).toISOString(),
         status: "pending",
       };
     });
@@ -354,7 +363,7 @@ export class ReviewerSlaService {
       needStatement: doc.linkedNeedId ? (needById.get(doc.linkedNeedId)?.statement ?? null) : null,
       touchpoint: "evidence_document_uploaded",
       createdAt: doc.createdAt.toISOString(),
-      dueAt: doc.createdAt.toISOString(),
+      dueAt: this.dueAfterSla(doc.createdAt).toISOString(),
       status: "pending",
     }));
 
@@ -365,7 +374,7 @@ export class ReviewerSlaService {
    * RIO-AI-003 — suggested Need-description summaries still awaiting a
    * reviewer's confirmation.
    *
-   * These deliberately carry NO SLA clock: `dueAt` mirrors `createdAt` and the
+   * These deliberately carry NO SLA clock: `dueAt` is shown as createdAt + SLA hours but the
    * status is always "pending", following listPendingEvidenceSummaryAlerts'
    * precedent rather than the survey/report queues'.
    *
@@ -403,7 +412,7 @@ export class ReviewerSlaService {
       needStatement: row.need?.statement ?? null,
       touchpoint: "need_summary_approval",
       createdAt: row.generatedAt.toISOString(),
-      dueAt: row.generatedAt.toISOString(),
+      dueAt: this.dueAfterSla(row.generatedAt).toISOString(),
       status: "pending" as const,
     }));
   }
@@ -416,7 +425,7 @@ export class ReviewerSlaService {
       const scores = await tx.priorityScore.findMany({
         where: { surveyLinkId: null },
         orderBy: { scoredAt: "desc" },
-        select: { id: true, needId: true, studyId: true, scoredAt: true, approvedAt: true },
+        select: { id: true, needId: true, studyId: true, scoredAt: true, approvedAt: true, factors: true },
       });
       const latest = new Map<string, (typeof scores)[number]>();
       for (const row of scores) if (!latest.has(row.needId)) latest.set(row.needId, row);
@@ -434,7 +443,9 @@ export class ReviewerSlaService {
     const studyById = new Map(studies.map((s) => [s.id, s]));
     return scores
       .sort((a, b) => a.scoredAt.getTime() - b.scoredAt.getTime())
-      .map((row) => ({
+      .map((row) => {
+        const dueAt = this.dueAfterSla(row.scoredAt);
+        return {
         id: row.id,
         type: "priority_approval" as const,
         needId: row.needId,
@@ -444,10 +455,12 @@ export class ReviewerSlaService {
         studyTitle: studyById.get(row.studyId)?.title ?? row.studyId,
         needStatement: needById.get(row.needId)?.title || needById.get(row.needId)?.statement || null,
         touchpoint: "priority_approval",
-        createdAt: row.scoredAt.toISOString(),
-        dueAt: row.scoredAt.toISOString(),
-        status: "pending" as const,
-      }));
+          createdAt: row.scoredAt.toISOString(),
+          dueAt: dueAt.toISOString(),
+          status: "pending" as const,
+          criticalKpis: storedCriticalKpis(row.factors),
+        };
+      });
   }
 
   // Reviewer-facing: Needs that just finished automatic AI classification
@@ -483,7 +496,7 @@ export class ReviewerSlaService {
       // AiDecisionsService.runAndPersistClassification) — the `?? now`
       // fallback is defensive only.
       createdAt: (need.classifiedAt ?? new Date()).toISOString(),
-      dueAt: (need.classifiedAt ?? new Date()).toISOString(),
+      dueAt: this.dueAfterSla(need.classifiedAt ?? new Date()).toISOString(),
       status: "pending" as const,
     }));
   }
