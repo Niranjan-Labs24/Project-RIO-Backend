@@ -66,10 +66,11 @@ const orgFixture = {
   purpose: 'Water access', registrationNumber: 'RN-001',
 };
 
-function fakeTenant(user: unknown) {
+function fakeTenant(user: unknown, lastStatusEvent: Record<string, unknown> | null = null) {
   return {
     runAsSupervisor: async (fn: (tx: unknown) => unknown) => fn({ user: { findUnique: async () => user } }),
-    runAsOrg: async (_o: string, fn: (tx: unknown) => unknown) => fn({ user: { update: async () => ({}) } }),
+    runAsOrg: async (_o: string, fn: (tx: unknown) => unknown) =>
+      fn({ user: { update: async () => ({}) }, auditLog: { findFirst: async () => lastStatusEvent } }),
     runInOrgContext: async (fn: (tx: unknown) => unknown) => fn({ user: { update: async () => ({}), findUnique: async () => user } }),
   };
 }
@@ -138,6 +139,25 @@ describe('AuthService.login', () => {
     const inactive = { ...user, org: { ...orgFixture, isActive: false } };
     const svc = new AuthService(fakeTenant(inactive) as never, passwords, tokens, auditStub as never, repoStub as never, mailerStub as never, configStub, domainsStub as never, geographyStub as never, nicRegistryStub as never, consentStub as never, permissionGrantsStub as never, smsStub as never);
     await expect(svc.login('admin@demo-ngo.org', 'Passw0rd!')).rejects.toBeInstanceOf(ForbiddenException);
+  });
+
+  it('tells the organisation\x27s user why it is inactive (UAT ORG-10)', async () => {
+    const inactive = { ...user, org: { ...orgFixture, isActive: false } };
+    const tenant = fakeTenant(inactive, { action: 'ORGANIZATION_DEACTIVATED', metadata: { reason: 'Licence expired' } });
+    const svc = new AuthService(tenant as never, passwords, tokens, auditStub as never, repoStub as never, mailerStub as never, configStub, domainsStub as never, geographyStub as never, nicRegistryStub as never, consentStub as never, permissionGrantsStub as never, smsStub as never);
+    const err = await svc.login('admin@demo-ngo.org', 'Passw0rd!').catch((e: ForbiddenException) => e);
+    expect(err).toBeInstanceOf(ForbiddenException);
+    expect((err as ForbiddenException).getResponse()).toEqual({
+      error: { code: 'ORG_INACTIVE', message: 'This organization is not active', details: { reason: 'Licence expired' } },
+    });
+  });
+
+  it('never shows the reason to someone with a wrong password', async () => {
+    const inactive = { ...user, org: { ...orgFixture, isActive: false } };
+    const tenant = fakeTenant(inactive, { action: 'ORGANIZATION_DEACTIVATED', metadata: { reason: 'Licence expired' } });
+    const svc = new AuthService(tenant as never, passwords, tokens, auditStub as never, repoStub as never, mailerStub as never, configStub, domainsStub as never, geographyStub as never, nicRegistryStub as never, consentStub as never, permissionGrantsStub as never, smsStub as never);
+    const err = await svc.login('admin@demo-ngo.org', 'wrong-password').catch((e: Error) => e);
+    expect(JSON.stringify((err as ForbiddenException).getResponse?.() ?? err)).not.toContain('Licence expired');
   });
 });
 

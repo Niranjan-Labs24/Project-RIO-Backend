@@ -77,13 +77,48 @@ const MAX_NEEDS_PER_DISTINCTIVE_REFERENCE = 2;
  * Kept on the row so the decision is explained wherever it is read back.
  */
 export const RESCORED_DISMISS_NOTE =
-  "Dismissed automatically: re-scored on the needs' own title and statement (literal-v2), the pair is below the similarity threshold. It had matched only on a shared submitter reference.";
+  "Dismissed automatically: re-scored on the needs' own title and statement together, the pair is below the similarity threshold.";
+
+/**
+ * UAT DQ-10 (30 Nov retest) — the literal score of two needs, from the title
+ * AND the statement together: the average of the two similarities. It used to
+ * be the higher of the two, so two needs with the same title and a different
+ * statement scored 100% (NEED-000374 vs NEED-000438 on UAT). Now 100% means
+ * both match. When neither need has a statement, the title alone decides —
+ * otherwise an identical title could never reach the threshold.
+ */
+function textScoreSql(
+  aTitle: Prisma.Sql,
+  aStatement: Prisma.Sql,
+  bTitle: Prisma.Sql,
+  bStatement: Prisma.Sql,
+): Prisma.Sql {
+  const title = Prisma.sql`similarity(rio_fold_text(${aTitle}), rio_fold_text(${bTitle}))`;
+  const statement = Prisma.sql`similarity(rio_fold_text(${aStatement}), rio_fold_text(${bStatement}))`;
+  return Prisma.sql`(CASE
+    WHEN coalesce(btrim(${aStatement}), '') = '' AND coalesce(btrim(${bStatement}), '') = ''
+    THEN ${title}
+    ELSE (${title} + ${statement}) / 2.0
+  END)`;
+}
 
 /** Literal score of a stored pair from both needs' current text. */
-const PAIR_TEXT_SCORE_SQL = Prisma.sql`GREATEST(
-  similarity(rio_fold_text(a.title), rio_fold_text(b.title)),
-  similarity(rio_fold_text(a.statement), rio_fold_text(b.statement))
-)`;
+const PAIR_TEXT_SCORE_SQL = textScoreSql(
+  Prisma.raw('a.title'),
+  Prisma.raw('a.statement'),
+  Prisma.raw('b.title'),
+  Prisma.raw('b.statement'),
+);
+
+/** Score of the need being checked (`n`) against another need's text. */
+function scoreAgainstSql(need: { title: string; statement: string }): Prisma.Sql {
+  return textScoreSql(
+    Prisma.raw('n.title'),
+    Prisma.raw('n.statement'),
+    Prisma.sql`${need.title}::text`,
+    Prisma.sql`${need.statement}::text`,
+  );
+}
 
 /**
  * Within one entity, a DISTINCTIVE shared reference still scores 1 (it is how
@@ -120,7 +155,7 @@ export async function applyRescoredPairs(
   pairs: readonly RescoredPair[],
   threshold: number | null,
   actorId: string | null,
-  detectorVersion = "literal-v2",
+  detectorVersion = "literal-v3",
 ): Promise<number> {
   if (pairs.length === 0) return 0;
   const ids = pairs.map((p) => p.id);
@@ -153,7 +188,9 @@ export class DuplicateDetectionService {
   private readonly logger = new Logger(DuplicateDetectionService.name);
   // literal-v2 (UAT DQ-06/DQ-10): scored on the needs' own text; a shared
   // reference counts only within an entity and only when it is distinctive.
-  private readonly detectorVersion = "literal-v2";
+  // literal-v3 (UAT DQ-10, 30 Nov): title and statement both count — see
+  // textScoreSql.
+  private readonly detectorVersion = "literal-v3";
 
   constructor(
     private readonly tenant: TenantPrismaService,
@@ -297,10 +334,7 @@ export class DuplicateDetectionService {
         n.id,
         n.org_id,
         n.study_id,
-        GREATEST(
-          similarity(rio_fold_text(n.title), rio_fold_text(${need.title})),
-          similarity(rio_fold_text(n.statement), rio_fold_text(${need.statement}))
-        ) AS score,
+        ${scoreAgainstSql(need)} AS score,
         (${refMatch}) AS same_reference
       FROM needs n
       WHERE n.id <> ${need.id}::uuid
@@ -457,10 +491,7 @@ export class DuplicateDetectionService {
           n.id,
           n.org_id,
           n.study_id,
-          GREATEST(
-            similarity(rio_fold_text(n.title), rio_fold_text(${need.title})),
-            similarity(rio_fold_text(n.statement), rio_fold_text(${need.statement}))
-          ) AS score
+          ${scoreAgainstSql(need)} AS score
         FROM needs n
         WHERE n.id > ${need.id}::uuid
           AND n.org_id <> ${need.orgId}::uuid

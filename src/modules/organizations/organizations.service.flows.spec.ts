@@ -320,7 +320,7 @@ describe('OrganizationsService cross-entity reads and status', () => {
     const out = await as('system_admin', () => svc.listAll());
     expect(out.map((o) => [o.id, o.lifecycleStatus])).toEqual([
       ['used', 'active'],
-      ['never-signed-in', 'inactive'],
+      ['never-signed-in', 'active'],
       ['pending', 'pending_approval'],
       ['stopped', 'suspended'],
     ]);

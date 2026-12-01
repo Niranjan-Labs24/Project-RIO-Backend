@@ -58,8 +58,9 @@ const Gender = T.Union([
 ]);
 
 // Self-reported age bracket, never exact age/DOB — see the AgeBracket enum
-// in schema.prisma. Mandatory (unlike Gender): "prefer_not_to_say" is the
-// respondent's opt-out, so there's always a value to submit.
+// in schema.prisma. Mandatory (unlike Gender). UAT RSP-05: no
+// "prefer_not_to_say" opt-out any more — a respondent must pick a range. The
+// enum value stays in the database for responses submitted before this.
 const AgeBracket = T.Union([
   T.Literal('age_15_24'),
   T.Literal('age_25_34'),
@@ -67,7 +68,6 @@ const AgeBracket = T.Union([
   T.Literal('age_45_54'),
   T.Literal('age_55_64'),
   T.Literal('age_65_plus'),
-  T.Literal('prefer_not_to_say'),
 ]);
 
 export const SubmitResponseBody = registerSchema(

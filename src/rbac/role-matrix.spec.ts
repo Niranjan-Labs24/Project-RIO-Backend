@@ -88,11 +88,13 @@ describe('ROLE_MATRIX', () => {
   // Center Supervisor separately gained read+export (its own confirmed
   // "Audit/System Logs: V/Ex" row), so it's asserted on its own below
   // rather than lumped into the "must stay false" list.
-  it('audit-log export stays exclusive to system_admin', () => {
-    for (const key of ['human_reviewer', 'data_analyst', 'read_only_viewer', 'ngo_research_officer', 'ngo_admin']) {
+  it('audit-log export: system_admin, center_supervisor and (own entity) ngo_admin', () => {
+    for (const key of ['human_reviewer', 'data_analyst', 'read_only_viewer', 'ngo_research_officer']) {
       expect(can(key, 'archiveSharingAudit', 'export')).toBe(false);
     }
     expect(can('center_supervisor', 'archiveSharingAudit', 'export')).toBe(true);
+    // UAT AUD-03 (30 Nov retest) — NGO Admin exports its own entity's log.
+    expect(can('ngo_admin', 'archiveSharingAudit', 'export')).toBe(true);
     // No audit access whatsoever for this one.
     expect(can('field_researcher', 'archiveSharingAudit', 'read')).toBe(false);
     // system_reviewer gained view-only access (RIO-RBAC-002 governance
@@ -200,7 +202,7 @@ describe('ROLE_MATRIX', () => {
     }
   });
 
-  it('ngo_admin holds no systemLogs; archiveSharingAudit is Sharing-only, no raw export/audit-download', () => {
+  it('ngo_admin holds no systemLogs; archiveSharingAudit covers Sharing plus its own audit log and export', () => {
     // systemLogs was always excluded even back when ngo_admin used the
     // fullAccess() helper (NON_ENTITY_MODULES) — still true now that the
     // role is an explicit list instead of that helper.
@@ -218,7 +220,9 @@ describe('ROLE_MATRIX', () => {
     expect(can('ngo_admin', 'archiveSharingAudit', 'read')).toBe(true);
     expect(can('ngo_admin', 'archiveSharingAudit', 'create')).toBe(true);
     expect(can('ngo_admin', 'archiveSharingAudit', 'approve')).toBe(true);
-    expect(can('ngo_admin', 'archiveSharingAudit', 'export')).toBe(false);
+    // UAT AUD-03 (30 Nov retest): the client asked for export on the
+    // organisation's own Audit Log, so `export` is now granted too.
+    expect(can('ngo_admin', 'archiveSharingAudit', 'export')).toBe(true);
     // NGO Admin still holds write on the modules the confirmed matrix keeps
     // it editing directly (Studies, Needs, Surveys).
     expect(can('ngo_admin', 'studySurvey', 'write')).toBe(true);

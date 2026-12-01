@@ -116,7 +116,12 @@ export const ROLE_MATRIX: RoleDef[] = [
     // stay Sharing-only, per the owner-approval boundary FR-014 depends
     // on) — `write` was unused on this module until now, so this doesn't
     // touch Sharing's own grants at all.
-    perm('archiveSharingAudit', { read: true, write: true, create: true, approve: true }),
+    // `export` (UAT AUD-03, 30 Nov retest) — the client asked for Excel/CSV
+    // export on the organisation's own Audit Log, which NGO Admin already
+    // views. The export runs under the caller's org context (AuditService.
+    // query), so it holds this entity's events only. `export` gates nothing
+    // else in this module.
+    perm('archiveSharingAudit', { read: true, write: true, create: true, approve: true, export: true }),
     perm('surveyBuilder', { read: true, write: true, create: true, export: true }),
     perm('ncnpReport'),
     perm('systemLogs'),
