@@ -303,3 +303,64 @@ describe('MethodologyConfigService.getRaw — governance isolation', () => {
     expect(raw.priorityThresholds.criticalSeverity).not.toBe(999);
   });
 });
+
+// RIO-FR-003 / RIO-FR-023 — the priority factor scales, including the equity
+// gap between groups (default 20 points), read with per-field fallbacks and
+// validated before they can be saved.
+describe('MethodologyConfigService — priorityFactorScales (RIO-FR-023 equity gap)', () => {
+  async function publishWith(overrides: Partial<MethodologyConfigRow>) {
+    const { service } = makeService({ status: 'approved', ...overrides });
+    await runAsAdmin(() => service.publish());
+    return service;
+  }
+
+  it('reads a configured equity gap', async () => {
+    const service = await publishWith({
+      priorityFactorScales: { ...DEFAULT_PRIORITY_FACTOR_SCALES, equitySpreadThreshold: 30 },
+    });
+    expect((await service.getRaw()).priorityFactorScales.equitySpreadThreshold).toBe(30);
+  });
+
+  it('falls back per field when the stored scales are missing or malformed', async () => {
+    const d = DEFAULT_PRIORITY_FACTOR_SCALES;
+    const service = await publishWith({
+      priorityFactorScales: {
+        urgency: {},
+        affectedPopulation: { floor: 'x' },
+        geographicCoverage: { floor: 5, ceiling: Number.NaN },
+        strategicAxes: [],
+        equitySpreadThreshold: 'x',
+      } as never,
+    });
+    expect((await service.getRaw()).priorityFactorScales).toEqual({
+      urgency: d.urgency,
+      affectedPopulation: d.affectedPopulation,
+      geographicCoverage: { floor: 5, ceiling: d.geographicCoverage.ceiling },
+      frequency: d.frequency,
+      strategicAxes: d.strategicAxes,
+      equitySpreadThreshold: d.equitySpreadThreshold,
+    });
+    const empty = await publishWith({ priorityFactorScales: null as never });
+    expect((await empty.getRaw()).priorityFactorScales).toEqual(d);
+  });
+
+  it('saves a new equity gap', async () => {
+    const { service, writes } = makeService();
+    await orgContext.run(ctx, () => service.update({ priorityFactorScales: { equitySpreadThreshold: 25 } }));
+    expect(writes[0]?.priorityFactorScales).toMatchObject({ equitySpreadThreshold: 25 });
+  });
+
+  it.each([
+    ['an equity gap above 100', { equitySpreadThreshold: 120 }],
+    ['a negative equity gap', { equitySpreadThreshold: -1 }],
+    ['a ceiling at or below its floor', { frequency: { floor: 10, ceiling: 10 } }],
+    ['an urgency value above 100', { urgency: { high: 150 } }],
+    ['a negative urgency value', { urgency: { high: -5 } }],
+    ['an urgency value that is not a number', { urgency: { high: 'x' } }],
+  ])('refuses %s', async (_label, scales) => {
+    const { service } = makeService();
+    await expect(
+      orgContext.run(ctx, () => service.update({ priorityFactorScales: scales as never })),
+    ).rejects.toMatchObject({ response: { error: { code: 'INVALID_FACTOR_SCALE' } } });
+  });
+});

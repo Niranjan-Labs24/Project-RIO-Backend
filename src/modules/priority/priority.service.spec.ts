@@ -500,3 +500,220 @@ describe('PriorityService dashboards', () => {
     });
   });
 });
+
+// RIO-FR-022 (c) / RIO-FR-023 (b) — the reviewer's raised level and the
+// analyst's equity value, on top of the engine's level.
+const frRow = (over: Record<string, unknown> = {}) =>
+  scoreRow({
+    level: 'medium',
+    levelOverride: null,
+    levelOverrideReason: null,
+    levelOverriddenBy: null,
+    levelOverriddenAt: null,
+    equityFlagged: false,
+    equityFlagAnalyst: null,
+    equityOverrideReason: null,
+    equityOverriddenBy: null,
+    equityOverriddenAt: null,
+    factors: {
+      level: { severity: 60, thresholds: DEFAULT_PRIORITY_THRESHOLDS },
+      criticalKpis: [{ kpi: 'HLT-01', kpiAr: null, score: 88, anchorScore: 88, enrichedScore: null }],
+    },
+    ...over,
+  });
+
+describe('PriorityService.raiseLevel (RIO-FR-022)', () => {
+  it('refuses an empty reason and a level that is not higher', async () => {
+    const { svc, tx } = setup();
+    await expect(asActor(() => svc.raiseLevel('p1', 'critical', '  '))).rejects.toMatchObject({
+      response: { error: { code: 'PRIORITY_LEVEL_REASON_REQUIRED' } },
+    });
+    tx.priorityScore.findUnique.mockResolvedValue(frRow({ level: 'high' }));
+    await expect(asActor(() => svc.raiseLevel('p1', 'medium', 'r'))).rejects.toMatchObject({
+      response: { error: { code: 'PRIORITY_LEVEL_NOT_HIGHER' } },
+    });
+    await expect(asActor(() => svc.raiseLevel('p1', 'high', 'r'))).rejects.toBeInstanceOf(BadRequestException);
+    tx.priorityScore.findUnique.mockResolvedValue(null);
+    await expect(asActor(() => svc.raiseLevel('p1', 'critical', 'r'))).rejects.toMatchObject({
+      response: { error: { code: 'PRIORITY_SCORE_NOT_FOUND' } },
+    });
+  });
+
+  it('raises the level with a reason, keeps the engine level beside it and logs it under the need title', async () => {
+    const { svc, tx, audit } = setup();
+    tx.priorityScore.findUnique.mockResolvedValue(frRow());
+    tx.need.findUnique.mockResolvedValue({ title: 'Clean water in A' });
+    const raisedAt = new Date('2026-03-05T00:00:00Z');
+    tx.priorityScore.update.mockResolvedValue(
+      frRow({ levelOverride: 'critical', levelOverrideReason: 'Critical KPI alert', levelOverriddenAt: raisedAt }),
+    );
+    const score = await asActor(() => svc.raiseLevel('p1', 'critical', '  Critical KPI alert '));
+    expect(tx.priorityScore.update.mock.calls[0]![0].data).toMatchObject({
+      levelOverride: 'critical',
+      levelOverrideReason: 'Critical KPI alert',
+      levelOverriddenBy: 'u1',
+    });
+    expect(score).toMatchObject({
+      level: 'critical',
+      computedLevel: 'medium',
+      levelBeforeOverride: 'medium',
+      levelOverride: 'critical',
+      levelOverriddenAt: '2026-03-05T00:00:00.000Z',
+      criticalKpis: [{ kpi: 'HLT-01', score: 88 }],
+    });
+    expect(audit.record).toHaveBeenCalledWith(
+      expect.objectContaining({ action: 'raise_priority_level', entityLabel: 'Clean water in A' }),
+    );
+  });
+
+  it("falls back to the need's id when it has no title", async () => {
+    const { svc, tx, audit } = setup();
+    tx.priorityScore.findUnique.mockResolvedValue(frRow());
+    tx.need.findUnique.mockResolvedValue(null);
+    tx.priorityScore.update.mockResolvedValue(frRow({ levelOverride: 'high' }));
+    await asActor(() => svc.raiseLevel('p1', 'high', 'r'));
+    expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({ entityLabel: 'n1' }));
+  });
+});
+
+describe('PriorityService.setEquityFlag (RIO-FR-023)', () => {
+  it('needs a reason to change the automatic value', async () => {
+    const { svc, tx } = setup();
+    tx.priorityScore.findUnique.mockResolvedValue(frRow());
+    await expect(asActor(() => svc.setEquityFlag('p1', true, ' '))).rejects.toMatchObject({
+      response: { error: { code: 'EQUITY_OVERRIDE_REASON_REQUIRED' } },
+    });
+  });
+
+  it("records the analyst's value and clears an earlier approval", async () => {
+    const { svc, tx, audit } = setup();
+    tx.priorityScore.findUnique.mockResolvedValue(frRow({ approvedAt: new Date() }));
+    const changedAt = new Date('2026-03-06T00:00:00Z');
+    tx.priorityScore.update.mockResolvedValue(
+      frRow({ equityFlagAnalyst: true, equityOverrideReason: 'Women report worse access', equityOverriddenAt: changedAt }),
+    );
+    const score = await asActor(() => svc.setEquityFlag('p1', true, ' Women report worse access '));
+    expect(tx.priorityScore.update.mock.calls[0]![0].data).toMatchObject({
+      equityFlagAnalyst: true,
+      equityOverrideReason: 'Women report worse access',
+      equityOverriddenBy: 'u1',
+      approvedAt: null,
+      approvedBy: null,
+    });
+    // Severity 60 with the analyst's equity flag reads High (≥ 50 + equity).
+    expect(score).toMatchObject({
+      level: 'high',
+      equityFlagAuto: false,
+      equityFlagAnalyst: true,
+      equityFlag: true,
+      equityOverriddenAt: '2026-03-06T00:00:00.000Z',
+    });
+    expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({ action: 'override_equity_flag' }));
+  });
+
+  it('goes back to the automatic value without a reason', async () => {
+    const { svc, tx } = setup();
+    tx.priorityScore.findUnique.mockResolvedValue(
+      frRow({ equityFlagAnalyst: true, equityOverrideReason: 'earlier' }),
+    );
+    tx.priorityScore.update.mockResolvedValue(frRow());
+    await asActor(() => svc.setEquityFlag('p1', false, ''));
+    expect(tx.priorityScore.update.mock.calls[0]![0].data).toMatchObject({
+      equityFlagAnalyst: null,
+      equityOverrideReason: null,
+      approvedAt: null,
+    });
+  });
+
+  it('keeps the approval when the value does not change', async () => {
+    const { svc, tx } = setup();
+    tx.priorityScore.findUnique.mockResolvedValueOnce(frRow({ equityFlagged: true }));
+    tx.priorityScore.update.mockResolvedValue(frRow({ equityFlagged: true }));
+    await asActor(() => svc.setEquityFlag('p1', true, ''));
+    expect(tx.priorityScore.update.mock.calls[0]![0].data).not.toHaveProperty('approvedAt');
+
+    tx.priorityScore.findUnique.mockResolvedValueOnce(
+      frRow({ equityFlagged: false, equityFlagAnalyst: true, equityOverrideReason: 'r' }),
+    );
+    await asActor(() => svc.setEquityFlag('p1', true, 'still'));
+    expect(tx.priorityScore.update.mock.calls[1]![0].data).not.toHaveProperty('approvedAt');
+  });
+});
+
+describe('PriorityService.score — disability groups from SOC-05 (RIO-FR-023)', () => {
+  it('groups households by SOC-05 and compares the disability outcomes', async () => {
+    const { svc, tx } = setup();
+    tx.surveyQuestion.count.mockResolvedValue(1);
+    tx.question.findMany.mockResolvedValue([
+      { questionId: 'SOC-04', kpi: 'SOC-K4', kpiAr: null, indicator: 'SOC', subDomain: 'S', domain: 'Social', feedsKpiAnchor: null },
+    ]);
+    const withIds = ['w0', 'w1', 'w2', 'w3', 'w4'];
+    const withoutIds = ['o0', 'o1', 'o2', 'o3', 'o4'];
+    tx.responseSeverityScore.findMany.mockResolvedValue([
+      ...withIds.map((id) => ({ questionId: 'SOC-04', surveyResponseId: id, severityScore: 90, scoreStatus: 'SCORED' })),
+      ...withoutIds.map((id) => ({ questionId: 'SOC-04', surveyResponseId: id, severityScore: 20, scoreStatus: 'SCORED' })),
+    ]);
+    // o4 has no response row: its groups still come from its answers.
+    tx.surveyResponse.findMany.mockResolvedValue(
+      [...withIds, ...withoutIds.slice(0, 4)].map((id) => ({ id, gender: 'female', ageBracket: null })),
+    );
+    const answer = (surveyResponseId: string, questionId: string, over: Record<string, unknown>) => ({
+      surveyResponseId,
+      questionId,
+      answerOptionId: null,
+      answerOptionIds: null,
+      answerText: null,
+      ...over,
+    });
+    tx.responseAnswer.findMany.mockResolvedValue([
+      ...withIds.slice(0, 3).map((id) => answer(id, 'SOC-05', { answerOptionId: 'YES' })),
+      ...withIds.slice(3).map((id) => answer(id, 'SOC-05', { answerOptionIds: ['yes'] })),
+      ...withoutIds.slice(0, 3).map((id) => answer(id, 'SOC-05', { answerOptionIds: ['NO'] })),
+      ...withoutIds.slice(3).map((id) => answer(id, 'SOC-05', { answerText: 'No' })),
+      answer('x0', 'SOC-05', {}), // unanswered: no group
+      ...withIds.map((id) => answer(id, 'EDU-05', { answerOptionIds: ['DISABILITY'] })),
+      ...withoutIds.map((id) => answer(id, 'EDU-05', { answerOptionId: 'COST' })),
+      answer('x0', 'EDU-05', {}), // unanswered: not counted
+    ]);
+    await asActor(() => svc.score('n1'));
+    const data = tx.priorityScore.create.mock.calls[0]![0].data;
+    expect(data.equityFlagged).toBe(true);
+    const disability = Object.fromEntries(
+      (data.factors.equity.disability as Array<{ questionId: string; comparison: unknown }>).map((d) => [d.questionId, d.comparison]),
+    );
+    expect(disability['SOC-04']).toMatchObject({ status: 'flagged', gap: 70 });
+    expect(disability['EDU-05']).toMatchObject({ status: 'flagged', gap: 100 });
+    expect(data.factors.equity.disabilityAvailable).toBe(true);
+  });
+});
+
+describe('PriorityService.score — inputs that fall back', () => {
+  it("uses the need's total population when affected people is blank, and copes with an empty rollup", async () => {
+    const { svc, tx } = setup();
+    tx.need.findUnique.mockResolvedValue({
+      id: 'n1',
+      studyId: 's1',
+      themes: null,
+      affectedPeople: null,
+      affectedPopulation: 500,
+      urgency: null,
+      village: null,
+      domain: null,
+      gapType: 'chronic',
+    });
+    tx.scoreRollup.findFirst.mockResolvedValue({ severityScore: null, dontKnowRate: null });
+    await asActor(() => svc.score('n1'));
+    const data = tx.priorityScore.create.mock.calls[0]![0].data;
+    expect(data).toMatchObject({ level: 'low', gapType: 'chronic', equityFlagged: false, cycleNote: null });
+    expect(data.factors.level).toMatchObject({ severity: null, anchorSeverity: null, enrichedSeverity: null });
+  });
+
+  it('reads the level from the OVERALL rollup when no answer was scored', async () => {
+    const { svc, tx } = setup();
+    tx.scoreRollup.findFirst.mockResolvedValue({ severityScore: 85, dontKnowRate: 0 });
+    await asActor(() => svc.score('n1'));
+    const data = tx.priorityScore.create.mock.calls[0]![0].data;
+    expect(data.level).toBe('critical');
+    expect(data.cycleNote).toBe('Acute — Cycle 1, awaiting trend');
+  });
+});
