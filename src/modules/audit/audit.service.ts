@@ -2,6 +2,7 @@ import { toJson } from '../../common/prisma/json';
 import { formatRiyadhTime, toCsv, type ExportTable } from '../../common/export/tabular-export';
 import type { SupportedLocale } from '../translation/translation.types';
 import { auditActionLabel, auditEntityLabel } from './audit-export-labels';
+import { auditRecordLabelAr } from './audit-record-labels';
 import { Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { Prisma } from '../../generated/prisma';
 import { TenantPrismaService } from '../../tenancy/tenant-prisma.service';
@@ -26,6 +27,17 @@ const AUDIT_EXPORT_HEADERS: Record<SupportedLocale, string[]> = {
 const AUDIT_EXPORT_PAGE = 5000;
 /** ...up to this many rows; past it the file says it was cut short. */
 const AUDIT_EXPORT_MAX_ROWS = 100_000;
+/**
+ * UAT AUD-03 (Part 2) — the User column is never blank: an action with no
+ * signed-in user (a scheduled job, a sign-up, a failed sign-in) is the system;
+ * a user id whose account no longer exists is a deleted user.
+ */
+const AUDIT_EXPORT_SYSTEM_USER: Record<SupportedLocale, string> = { en: 'System', ar: 'النظام' };
+const AUDIT_EXPORT_DELETED_USER: Record<SupportedLocale, string> = { en: 'Deleted user', ar: 'مستخدم محذوف' };
+
+/** Need references are shown as NEED-000123, as on every other screen. */
+const needCode = (seq: number) => `NEED-${String(seq).padStart(6, '0')}`;
+
 const AUDIT_EXPORT_TRUNCATED_NOTE: Record<SupportedLocale, (shown: number, total: number) => string> = {
   en: (shown, total) =>
     `Export limit reached: the first ${shown} of ${total} events are included. Narrow the dates or filters to export the rest.`,
@@ -171,23 +183,38 @@ export class AuditService {
     // 6,866). A ceiling remains so one request can't exhaust memory; when it
     // is reached, the file ends with a row that says so.
     const events: AuditEvent[] = [];
+    const actorIds: (string | null)[] = [];
     let total = 0;
     for (let offset = 0; offset < maxRows; offset += AUDIT_EXPORT_PAGE) {
       const limit = Math.min(AUDIT_EXPORT_PAGE, maxRows - offset);
       const page = await this.query(opts, limit, offset);
       total = page.total;
       events.push(...this.mapRows(page.logs, page.actors));
+      actorIds.push(...page.logs.map((l) => l.actorUserId));
       if (page.logs.length < limit) break;
     }
-    const rows = events.map((e) => [
+    // UAT AUD-03 (Part 2) — Reference: the submitter's own reference when one
+    // was recorded, else the need's NEED-000123 code, else the record id, so
+    // every row can be traced.
+    const needIds = [...new Set(events.filter((e) => e.entityType === 'need' && e.entityId).map((e) => e.entityId as string))];
+    const needRefs = new Map<string, string>();
+    if (needIds.length > 0) {
+      const needs = await this.tenant.runAsSupervisor((tx) =>
+        tx.need.findMany({ where: { id: { in: needIds } }, select: { id: true, internalRefSeq: true } }),
+      );
+      for (const n of needs) needRefs.set(n.id, needCode(n.internalRefSeq));
+    }
+    const rows = events.map((e, i) => [
       formatRiyadhTime(e.createdAt),
-      e.actor?.name ?? '',
+      e.actor?.name ?? (actorIds[i] ? AUDIT_EXPORT_DELETED_USER[locale] : AUDIT_EXPORT_SYSTEM_USER[locale]),
       e.actor?.email ?? '',
       // In the reader's language — the Arabic file kept "login"/"user".
       auditActionLabel(e.action, locale),
       auditEntityLabel(e.entityType, locale),
-      e.entityLabel,
-      e.sourceRef ?? '',
+      // The fixed English sentences in Arabic, as on the Audit Log screen;
+      // titles and names inside them stay as typed (GEN-03).
+      (locale === 'ar' && e.entityLabel ? auditRecordLabelAr(e.entityLabel) : null) ?? e.entityLabel,
+      e.sourceRef ?? (e.entityId ? needRefs.get(e.entityId) ?? e.entityId : ''),
       e.ipAddress ?? '',
     ]);
     if (total > events.length) {

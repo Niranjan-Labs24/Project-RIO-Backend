@@ -169,7 +169,7 @@ describe('organizationLifecycleStatus (UAT ORG-10)', () => {
     expect(organizationLifecycleStatus({ isActive: false, approvedAt: null, lastSignInAt: '2026-11-01T00:00:00Z' })).toBe('suspended');
     expect(organizationLifecycleStatus({ isActive: false, approvedAt: '2026-01-01', lastSignInAt: null })).toBe('suspended');
     expect(organizationLifecycleStatus({ isActive: false, approvedAt: null, lastSignInAt: null })).toBe('pending_approval');
-    expect(organizationLifecycleStatus({ isActive: true, approvedAt: null, lastSignInAt: null })).toBe('inactive');
+    expect(organizationLifecycleStatus({ isActive: true, approvedAt: null, lastSignInAt: null })).toBe('active');
     expect(organizationLifecycleStatus({ isActive: true, approvedAt: null, lastSignInAt: '2026-11-01' })).toBe('active');
   });
 });

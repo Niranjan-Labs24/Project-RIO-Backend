@@ -323,6 +323,7 @@ function queryTenant(logs: Record<string, unknown>[] = [LOG_ROW]) {
     user: {
       findMany: async () => [{ id: 'u1', name: 'Admin User', email: 'admin@demo.org' }],
     },
+    need: { findMany: async () => [{ id: 'need-1', internalRefSeq: 12 }] },
   };
   const tenant = {
     runInOrgContext: async (fn: (t: unknown) => unknown) => (used.push('org'), fn(tx)),
@@ -346,6 +347,7 @@ function pagedTenant(size: number) {
       count: async () => size,
     },
     user: { findMany: async () => [{ id: 'u1', name: 'Admin User', email: 'admin@demo.org' }] },
+    need: { findMany: async () => [{ id: 'need-1', internalRefSeq: 12 }] },
   };
   const tenant = {
     runInOrgContext: async (fn: (t: unknown) => unknown) => fn(tx),
@@ -566,6 +568,37 @@ describe('AuditService.exportCsv (RIO-FR-007 — System Admin download)', () => 
     expect(table.rows.at(-1)?.[0]).toBe(
       `تم بلوغ حد التصدير: يتضمن الملف أول 7000 من 7005 حدثًا. ضيّق نطاق التاريخ أو عوامل التصفية لتصدير الباقي.`,
     );
+  });
+
+  // UAT AUD-03 (Part 2): no English system text in the Arabic Record column,
+  // no blank User, and a Reference on every row.
+  it('fills Record (in Arabic), User and Reference on every row', async () => {
+    const { tenant } = queryTenant([
+      { ...LOG_ROW, id: 'a1', entityType: 'duplicate_candidate', entityId: 'd1', entityLabel: 'Confirmed duplicate pair', sourceRef: null },
+      { ...LOG_ROW, id: 'a2', actorUserId: null, entityId: 'need-1', entityLabel: 'Survey response submitted for need "Water"', sourceRef: null },
+      { ...LOG_ROW, id: 'a3', actorUserId: 'gone', entityType: 'report', entityId: 'r9', entityLabel: 'Village Report — Water', sourceRef: null },
+      { ...LOG_ROW, id: 'a4', entityType: 'report', entityId: 'r8', entityLabel: 'عينة — Evidence Document Report', sourceRef: null },
+    ]);
+    const svc = new AuditService(tenant as never);
+    const run = (locale: 'en' | 'ar') =>
+      orgContext.run({ requestId: 'r', orgId: 'admin-org', actorId: 'sa1', role: 'system_admin' }, () =>
+        svc.exportTable({}, locale),
+      );
+
+    const ar = await run('ar');
+    expect(ar.rows.map((r) => [r[1], r[5], r[6]])).toEqual([
+      ['Admin User', 'تأكيد زوج مكرر', 'd1'],
+      ['النظام', 'تم تقديم استجابة استبيان للاحتياج «Water»', 'NEED-000012'],
+      ['مستخدم محذوف', 'تقرير القرية — Water', 'r9'],
+      ['Admin User', 'عينة — تقرير مستندات الأدلة', 'r8'],
+    ]);
+    const en = await run('en');
+    expect(en.rows.map((r) => [r[1], r[5]])).toEqual([
+      ['Admin User', 'Confirmed duplicate pair'],
+      ['System', 'Survey response submitted for need "Water"'],
+      ['Deleted user', 'Village Report — Water'],
+      ['Admin User', 'عينة — Evidence Document Report'],
+    ]);
   });
 
   it('writes the action and record type in the reader\'s language', async () => {
