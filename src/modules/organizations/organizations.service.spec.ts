@@ -1,6 +1,6 @@
 import { orgContext } from '../../tenancy/org-context';
 import { OrganizationsService } from './organizations.service';
-import type { OrgRow } from './organizations.types';
+import { organizationLifecycleStatus, type OrgRow } from './organizations.types';
 
 const baseRow: OrgRow = {
   id: 'o1', name: 'Old', purpose: 'WASH access', registrationNumber: 'REG-OLD-1',
@@ -115,6 +115,11 @@ describe('OrganizationsService', () => {
           },
           // UAT ORG-10 — getById reads the latest sign-in for the status.
           user: { groupBy: async () => [] },
+          // ...and the reason of the latest deactivation.
+          auditLog: {
+            findFirst: async () =>
+              recorded.length ? { action: recorded[0]!.action, metadata: recorded[0]!.metadata ?? null } : null,
+          },
         }),
       runAsOrg: async (_orgId: string, fn: (tx: unknown) => unknown) =>
         fn({
@@ -137,5 +142,34 @@ describe('OrganizationsService', () => {
     expect(recorded[0]?.action).toBe('ORGANIZATION_DEACTIVATED');
     expect(recorded[0]?.metadata?.reason).toBe('Maintenance');
     expect(recorded[1]?.action).toBe('SYSTEM_ADMIN_VIEWED_ORGANIZATION');
+    // UAT ORG-10 (30 Nov retest) — the reason is shown on the organisation page.
+    expect(result.deactivationReason).toBe('Maintenance');
+  });
+
+  it('updateStatus refuses to deactivate without a reason (UAT ORG-10)', async () => {
+    const audit = { record: vi.fn() };
+    const fake = {
+      runAsSupervisor: async (fn: (tx: unknown) => unknown) => fn({ organisation: { findUnique: async () => ({ ...baseRow }) } }),
+      runAsOrg: vi.fn(),
+    };
+    const svc = new OrganizationsService(fake as never, audit as never, {} as never, domainsStub as never, geographyStub as never, {} as never, {} as never, {} as never);
+    for (const reason of [undefined, null, '   ']) {
+      await expect(
+        orgContext.run({ requestId: 'r', orgId: 'o1', role: 'system_admin' }, () => svc.updateStatus('o1', { isActive: false, reason })),
+      ).rejects.toMatchObject({ response: { error: { code: 'DEACTIVATION_REASON_REQUIRED' } } });
+    }
+    expect(fake.runAsOrg).not.toHaveBeenCalled();
+    expect(audit.record).not.toHaveBeenCalled();
+  });
+});
+
+describe('organizationLifecycleStatus (UAT ORG-10)', () => {
+  it('reads a switched-off organisation that was in use as deactivated, not pending approval', () => {
+    // Organisations created before the approval step have no approval date.
+    expect(organizationLifecycleStatus({ isActive: false, approvedAt: null, lastSignInAt: '2026-11-01T00:00:00Z' })).toBe('suspended');
+    expect(organizationLifecycleStatus({ isActive: false, approvedAt: '2026-01-01', lastSignInAt: null })).toBe('suspended');
+    expect(organizationLifecycleStatus({ isActive: false, approvedAt: null, lastSignInAt: null })).toBe('pending_approval');
+    expect(organizationLifecycleStatus({ isActive: true, approvedAt: null, lastSignInAt: null })).toBe('active');
+    expect(organizationLifecycleStatus({ isActive: true, approvedAt: null, lastSignInAt: '2026-11-01' })).toBe('active');
   });
 });

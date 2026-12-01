@@ -2,6 +2,7 @@ import { Logger } from '@nestjs/common';
 import { describe, expect, it, vi } from 'vitest';
 import { orgContext } from '../../tenancy/org-context';
 import { AuditService } from './audit.service';
+import { AUDIT_ACTION_LABELS, AUDIT_ENTITY_LABELS } from './audit-export-labels';
 
 function fakeTenant() {
   const rows: Record<string, unknown>[] = [];
@@ -293,6 +294,7 @@ interface QueryCall {
   where: Record<string, unknown>;
   take: number;
   skip: number;
+  orderBy?: unknown;
 }
 
 const LOG_ROW = {
@@ -321,6 +323,7 @@ function queryTenant(logs: Record<string, unknown>[] = [LOG_ROW]) {
     user: {
       findMany: async () => [{ id: 'u1', name: 'Admin User', email: 'admin@demo.org' }],
     },
+    need: { findMany: async () => [{ id: 'need-1', internalRefSeq: 12 }] },
   };
   const tenant = {
     runInOrgContext: async (fn: (t: unknown) => unknown) => (used.push('org'), fn(tx)),
@@ -328,6 +331,30 @@ function queryTenant(logs: Record<string, unknown>[] = [LOG_ROW]) {
     runAsOrg: async (_o: string, fn: (t: unknown) => unknown) => fn(tx),
   };
   return { tenant, calls, used };
+}
+
+/** A log of `size` rows that answers findMany page by page, like Postgres. */
+function pagedTenant(size: number) {
+  const calls: QueryCall[] = [];
+  const tx = {
+    auditLog: {
+      findMany: async (args: QueryCall) => {
+        calls.push(args);
+        const skip = args.skip ?? 0;
+        const n = Math.max(0, Math.min(args.take ?? size, size - skip));
+        return Array.from({ length: n }, (_, i) => ({ ...LOG_ROW, id: `a${skip + i}` }));
+      },
+      count: async () => size,
+    },
+    user: { findMany: async () => [{ id: 'u1', name: 'Admin User', email: 'admin@demo.org' }] },
+    need: { findMany: async () => [{ id: 'need-1', internalRefSeq: 12 }] },
+  };
+  const tenant = {
+    runInOrgContext: async (fn: (t: unknown) => unknown) => fn(tx),
+    runAsSupervisor: async (fn: (t: unknown) => unknown) => fn(tx),
+    runAsOrg: async (_o: string, fn: (t: unknown) => unknown) => fn(tx),
+  };
+  return { tenant, calls };
 }
 
 describe('AuditService.list filters and pagination', () => {
@@ -515,15 +542,92 @@ describe('AuditService.exportCsv (RIO-FR-007 — System Admin download)', () => 
     expect(calls[0]?.where).toMatchObject({ action: 'approve', entityType: 'need' });
   });
 
-  it('caps the export at 5000 rows rather than streaming the entire table', async () => {
-    const { tenant, calls } = queryTenant();
+  // UAT AUD-03 (30 Nov retest) — the export used to stop at 5,000 rows
+  // without saying so (5,000 of 6,866 on UAT).
+  it('exports every matching row, reading the log in pages', async () => {
+    const { tenant, calls } = pagedTenant(12_001);
     const svc = new AuditService(tenant as never);
-    await orgContext.run({ requestId: 'r', orgId: 'admin-org', actorId: 'sa1', role: 'system_admin' }, () =>
-      svc.exportCsv({}),
+    const table = await orgContext.run({ requestId: 'r', orgId: 'admin-org', actorId: 'sa1', role: 'system_admin' }, () =>
+      svc.exportTable({}),
     );
 
-    expect(calls[0]?.take).toBe(5000);
-    expect(calls[0]?.skip).toBe(0);
+    expect(table.rows).toHaveLength(12_001);
+    expect(calls.map((c) => [c.skip, c.take])).toEqual([[0, 5000], [5000, 5000], [10_000, 5000]]);
+    // A stable order, so a page boundary never repeats or skips a row.
+    expect(calls[0]?.orderBy).toEqual([{ createdAt: 'desc' }, { id: 'desc' }]);
+  });
+
+  it('says so in the file when the export ceiling is reached', async () => {
+    const { tenant } = pagedTenant(7005);
+    const svc = new AuditService(tenant as never);
+    const table = await orgContext.run({ requestId: 'r', orgId: 'admin-org', actorId: 'sa1', role: 'system_admin' }, () =>
+      svc.exportTable({}, 'ar', 7000),
+    );
+
+    expect(table.rows).toHaveLength(7001);
+    expect(table.rows.at(-1)?.[0]).toBe(
+      `تم بلوغ حد التصدير: يتضمن الملف أول 7000 من 7005 حدثًا. ضيّق نطاق التاريخ أو عوامل التصفية لتصدير الباقي.`,
+    );
+  });
+
+  // UAT AUD-03 (Part 2): no English system text in the Arabic Record column,
+  // no blank User, and a Reference on every row.
+  it('fills Record (in Arabic), User and Reference on every row', async () => {
+    const { tenant } = queryTenant([
+      { ...LOG_ROW, id: 'a1', entityType: 'duplicate_candidate', entityId: 'd1', entityLabel: 'Confirmed duplicate pair', sourceRef: null },
+      { ...LOG_ROW, id: 'a2', actorUserId: null, entityId: 'need-1', entityLabel: 'Survey response submitted for need "Water"', sourceRef: null },
+      { ...LOG_ROW, id: 'a3', actorUserId: 'gone', entityType: 'report', entityId: 'r9', entityLabel: 'Village Report — Water', sourceRef: null },
+      { ...LOG_ROW, id: 'a4', entityType: 'report', entityId: 'r8', entityLabel: 'عينة — Evidence Document Report', sourceRef: null },
+    ]);
+    const svc = new AuditService(tenant as never);
+    const run = (locale: 'en' | 'ar') =>
+      orgContext.run({ requestId: 'r', orgId: 'admin-org', actorId: 'sa1', role: 'system_admin' }, () =>
+        svc.exportTable({}, locale),
+      );
+
+    const ar = await run('ar');
+    expect(ar.rows.map((r) => [r[1], r[5], r[6]])).toEqual([
+      ['Admin User', 'تأكيد زوج مكرر', 'd1'],
+      ['النظام', 'تم تقديم استجابة استبيان للاحتياج «Water»', 'NEED-000012'],
+      ['مستخدم محذوف', 'تقرير القرية — Water', 'r9'],
+      ['Admin User', 'عينة — تقرير مستندات الأدلة', 'r8'],
+    ]);
+    const en = await run('en');
+    expect(en.rows.map((r) => [r[1], r[5]])).toEqual([
+      ['Admin User', 'Confirmed duplicate pair'],
+      ['System', 'Survey response submitted for need "Water"'],
+      ['Deleted user', 'Village Report — Water'],
+      ['Admin User', 'عينة — Evidence Document Report'],
+    ]);
+  });
+
+  it('writes the action and record type in the reader\'s language', async () => {
+    const { tenant } = queryTenant([
+      LOG_ROW,
+      { ...LOG_ROW, id: 'a2', action: 'login', entityType: 'user' },
+      { ...LOG_ROW, id: 'a3', action: 'SOMETHING_NEW', entityType: 'brand_new_thing' },
+    ]);
+    const svc = new AuditService(tenant as never);
+    const run = (locale: 'en' | 'ar') =>
+      orgContext.run({ requestId: 'r', orgId: 'admin-org', actorId: 'sa1', role: 'system_admin' }, () =>
+        svc.exportTable({}, locale),
+      );
+
+    const ar = await run('ar');
+    expect(ar.rows.map((r) => [r[3], r[4]])).toEqual([
+      [AUDIT_ACTION_LABELS.ar.approve, AUDIT_ENTITY_LABELS.ar.need],
+      ['تم تسجيل الدخول', 'المستخدم'],
+      // Not labelled yet: readable rather than a raw code.
+      ['Something New', 'Brand New Thing'],
+    ]);
+    expect(ar.rows.flat().join(' ')).not.toMatch(/\b(login|user)\b/);
+
+    const en = await run('en');
+    expect(en.rows.map((r) => [r[3], r[4]])).toEqual([
+      ['Approved', 'Need'],
+      ['Signed in', 'User'],
+      ['Something New', 'Brand New Thing'],
+    ]);
   });
 
   it('returns just the header when nothing matches, never an empty body', async () => {

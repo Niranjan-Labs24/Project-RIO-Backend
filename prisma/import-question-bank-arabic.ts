@@ -68,9 +68,19 @@ function splitOptions(raw: string | null, separator: string | RegExp = '/'): str
 // `questions` table actually holds); otherwise fall back to every "/", as
 // before, so rows this does not concern keep their stored options.
 function splitArabicOptions(raw: string | null, englishCount: number | null): string[] | null {
-  const spaced = splitOptions(raw, / \/ /);
+  const spaced = withoutFormatNote(splitOptions(raw, / \/ /));
   if (spaced && englishCount !== null && spaced.length === englishCount) return spaced;
-  return splitOptions(raw);
+  return withoutFormatNote(splitOptions(raw));
+}
+
+// UAT SVB-02 — a numeric question's options start with a format note ("Open
+// numeric (minutes) / Don't know"). import-questions.ts drops it from the
+// English options, so it must go from the Arabic ones too or every Arabic
+// option shifts one place against its English one.
+function withoutFormatNote(options: string[] | null): string[] | null {
+  if (!options) return null;
+  const kept = options.filter((o) => !/^open numeric/i.test(o));
+  return kept.length > 0 ? kept : null;
 }
 
 async function main() {

@@ -149,17 +149,41 @@ const ENUM_WORDS_RE = new RegExp(`\\b(?:${Object.keys(ENUM_WORDS_AR).join('|')})
  *  مسؤول أبحاث (UAT feedback, 2026-10-12) — applied to cached answers too. */
 const RESEARCH_OFFICER_RE = /(?:ال)?(?:ضابط|موظف)\s+(?:ال)?(?:أبحاث|ابحاث|بحث|بحوث)/g;
 
+/** An English source that talks about a methodology domain or sub-domain. */
+const DOMAIN_SOURCE_RE = /\b(?:sub[-\s]?)?domains?\b/i;
+/**
+ * «نطاق» as a word (with any attached و/ف/ب/ك/ل, ال or لل; also نطاقات,
+ * نطاقين): the model's word for "domain", which the client does not use.
+ */
+const NITAQ_RE = /(?<![ء-ي])((?:[وف])?(?:[بكل])?(?:ال)?|(?:[وف])?لل)نطاق/g;
+
+/**
+ * UAT GEN-15 — the approved Arabic terms are «المجال» (domain) and «المجال
+ * الفرعي» (sub-domain). Machine translation of an English rationale wrote
+ * «النطاق» / «النطاق الفرعي» instead. Only when the English source mentions a
+ * domain, so «نطاق» in its everyday sense ("scope", "range") elsewhere is
+ * left alone.
+ */
+function applyDomainTerms(text: string, source: string | undefined): string {
+  if (!source || !DOMAIN_SOURCE_RE.test(source)) return text;
+  return text.replace(NITAQ_RE, (_m, prefix: string) => `${prefix}مجال`);
+}
+
 /**
  * The model keeps enum values verbatim ("لثقة STANDARD"); swap them for their
  * Arabic label, and fixed client terms for their approved wording. Applied to
  * every Arabic answer before it is checked or cached, and to cached answers
- * stored before this existed.
+ * stored before this existed. `source` (the text that was translated) lets a
+ * term rule apply only where the source uses that term.
  */
-export function localizeEnumWords(text: string, targetLocale: SupportedLocale): string {
+export function localizeEnumWords(text: string, targetLocale: SupportedLocale, source?: string): string {
   if (targetLocale !== 'ar') return text;
-  return text
-    .replace(ENUM_WORDS_RE, (w) => ENUM_WORDS_AR[w] ?? w)
-    .replace(RESEARCH_OFFICER_RE, 'مسؤول أبحاث');
+  return applyDomainTerms(
+    text
+      .replace(ENUM_WORDS_RE, (w) => ENUM_WORDS_AR[w] ?? w)
+      .replace(RESEARCH_OFFICER_RE, 'مسؤول أبحاث'),
+    source,
+  );
 }
 
 export type TranslationRejection =

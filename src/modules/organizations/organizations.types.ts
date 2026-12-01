@@ -60,12 +60,15 @@ export interface OrganizationSummary extends Organization {
  *
  * - `pending_approval` — self-registered, never approved. Next: System
  *   Reviewer approves (this issues the first credentials).
- * - `suspended` — was approved, then stopped by System Admin (deactivated).
- *   Nobody in it can sign in. Next: System Admin reactivates.
- * - `inactive` — approved and enabled, but nobody from the organisation has
- *   signed in yet. Nothing to approve or activate: the entity signs in with
- *   the temporary password it was emailed (an invite can be resent).
- * - `active` — approved, enabled, and in use.
+ * - `suspended` — was in use, then deactivated by System Admin, with a
+ *   reason. Nobody in it can sign in. Next: System Admin reactivates.
+ *   Shown as "Inactive" since the 30 Nov retest (the client's term; there
+ *   is no separate "Suspended" status) — the key is unchanged.
+ * - `active` — approved and enabled. Includes an organisation nobody has
+ *   signed in to yet (Part 2 retest, ORG-10: the agreed statuses are only
+ *   Active / Inactive / Pending Approval, so "Not signed in yet" is gone).
+ * - `inactive` — no longer produced; kept in the type so an older client
+ *   that still sends it as a filter value does not break.
  *
  * Derived, not stored: all three inputs already exist, so there's no new
  * column to keep in sync.
@@ -77,8 +80,12 @@ export function organizationLifecycleStatus(org: {
   approvedAt: Date | string | null;
   lastSignInAt: Date | string | null;
 }): OrganizationLifecycleStatus {
-  if (!org.isActive) return org.approvedAt ? 'suspended' : 'pending_approval';
-  return org.lastSignInAt ? 'active' : 'inactive';
+  // An organisation someone has signed in to was in use, so switching it off
+  // is a deactivation even without an approval date (organisations created
+  // before RIO-FR-010's approval step have none) — it read "Pending
+  // approval" (UAT ORG-10, 30 Nov retest).
+  if (!org.isActive) return org.approvedAt || org.lastSignInAt ? 'suspended' : 'pending_approval';
+  return 'active';
 }
 
 export interface UpdateOrganizationStatusPayload {

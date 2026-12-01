@@ -1,5 +1,5 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs';
-import { join, relative } from 'node:path';
+import { join, relative, sep } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 /**
@@ -8,7 +8,7 @@ import { describe, expect, it } from 'vitest';
  * routes (own profile, logout, shared config lookups), but it means a NEW route added
  * without the decorator is silently open to every role.
  *
- * This inventory fails when a route is neither @Public nor @RequirePermission and is not on the
+ * This inventory fails when a route is neither @Public nor @RequirePermission / @RequireAnyPermission and is not on the
  * reviewed list below, so an addition has to be a conscious decision.
  */
 const REVIEWED_ANY_SIGNED_IN_ROUTES = new Set([
@@ -19,8 +19,6 @@ const REVIEWED_ANY_SIGNED_IN_ROUTES = new Set([
   'modules/auth/auth.controller.ts POST auth/change-password',
   'modules/methodology-config/methodology-config.controller.ts GET methodology-config/versions',
   'modules/organizations/organizations.controller.ts GET organizations/current',
-  'modules/reviewer-sla/reviewer-sla.controller.ts GET reviewer-sla/config',
-  'modules/reviewer-sla/reviewer-sla.controller.ts GET reviewer-sla/alerts',
   'modules/study-config/study-config.controller.ts GET study-config/study-types',
   'modules/study-config/study-config.controller.ts GET study-config/target-sectors',
   'modules/study-config/study-config.controller.ts GET study-config/gap-types',
@@ -53,7 +51,7 @@ function unguardedRoutes(file: string, root: string): string[] {
   const classLine = lines.findIndex((l) => /^export class /.test(l));
   // Only real decorator lines count - comments may mention @Public() in prose.
   const classHeader = lines.slice(0, classLine).filter(isDecoratorLine).join('\n');
-  if (/@Public\(/.test(classHeader) || /@RequirePermission\(/.test(classHeader)) return [];
+  if (/@Public\(/.test(classHeader) || /@Require(Any)?Permission\(/.test(classHeader)) return [];
   const prefix = /@Controller\(([^)]*)\)/.exec(source)?.[1]?.replace(/['"\s]/g, '') ?? '';
   const found: string[] = [];
   lines.forEach((line, i) => {
@@ -63,11 +61,14 @@ function unguardedRoutes(file: string, root: string): string[] {
     for (let j = i - 1; j >= 0 && (isDecoratorLine(lines[j]!) || isNoise(lines[j]!)); j--) {
       if (isDecoratorLine(lines[j]!)) decorators.push(lines[j]!);
     }
-    for (let j = i + 1; j < lines.length && isDecoratorLine(lines[j]!); j++) decorators.push(lines[j]!);
+    // A comment may sit between the route and its other decorators.
+    for (let j = i + 1; j < lines.length && (isDecoratorLine(lines[j]!) || isNoise(lines[j]!)); j++) {
+      if (isDecoratorLine(lines[j]!)) decorators.push(lines[j]!);
+    }
     const joined = decorators.join('\n');
-    if (/@Public\(/.test(joined) || /@RequirePermission\(/.test(joined)) return;
+    if (/@Public\(/.test(joined) || /@Require(Any)?Permission\(/.test(joined)) return;
     const path = route[2]!.replace(/['"\s]/g, '');
-    found.push(`${relative(root, file)} ${route[1]!.toUpperCase()} ${[prefix, path].filter(Boolean).join('/') || '/'}`);
+    found.push(`${relative(root, file).split(sep).join('/')} ${route[1]!.toUpperCase()} ${[prefix, path].filter(Boolean).join('/') || '/'}`);
   });
   return found;
 }

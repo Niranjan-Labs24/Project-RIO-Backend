@@ -5,6 +5,7 @@ import { requireActor } from '../../tenancy/org-context';
 import { auditFieldLabel } from '../audit/audit-field-labels';
 import { Prisma } from '../../generated/prisma';
 import { recomputeKpiCodes } from './kpi-codes';
+import { questionChangeKinds } from './question-change-kind';
 
 export interface UpdateQuestionInput {
   questionText?: string;
@@ -249,13 +250,16 @@ export class QuestionsService {
   // scoped (not filtered by methodologyVersionId) since a Reviewer's queue
   // is a single worklist, not a per-version browse.
   async listPendingApprovals() {
-    const rows = await this.tenant.runAsSupervisor((tx) =>
-      tx.question.findMany({
+    const { rows, kinds } = await this.tenant.runAsSupervisor(async (tx) => {
+      const rows = await tx.question.findMany({
         where: { approvalStatus: 'pending_approval' },
         orderBy: { submittedAt: 'asc' },
-      }),
-    );
-    return rows.map((r) => this.toQuestionRow(r));
+      });
+      return { rows, kinds: await questionChangeKinds(tx, rows) };
+    });
+    // UAT NEW-01 (30 Nov retest) — each row says what is being approved
+    // ("Approve deactivation of question GOV-03"), not just which question.
+    return rows.map((r) => ({ ...this.toQuestionRow(r), changeKind: kinds.get(r.id) ?? 'edited' }));
   }
 
   private toQuestionRow(r: {

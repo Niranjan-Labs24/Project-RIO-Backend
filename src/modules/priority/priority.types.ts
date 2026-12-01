@@ -90,6 +90,8 @@ export interface PriorityDashboardEntry {
   urgency: string | null;
   score: {
     overallScore: number;
+    // The severity (high = urgent) the level is banded from (UAT PRI-02).
+    severityScore: number;
     level: "critical" | "high" | "medium" | "low";
     overrideReason: string | null;
     scoredAt: string;
