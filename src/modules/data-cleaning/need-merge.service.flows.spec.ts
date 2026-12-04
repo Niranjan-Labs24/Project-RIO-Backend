@@ -201,6 +201,34 @@ describe('NeedMergeService.merge', () => {
     ).toContain('recalculated');
   });
 
+  it("leaves the retired need's unused draft survey behind and moves only surveys with data (SVB-12)", async () => {
+    const { svc, tx } = setup();
+    pair(tx);
+    tx.needMerge.create.mockResolvedValue({ id: 'm1' });
+    tx.survey.findMany.mockResolvedValue([{ id: 'sv-published' }]);
+    await as('ngo_admin', () =>
+      svc.merge({ survivorNeedId: 'a', retiredNeedId: 'b', note: 'dup' }),
+    );
+    const where = tx.survey.findMany.mock.calls[0]![0].where;
+    expect(where.needId).toBe('b');
+    // An unpublished survey with no answers, sessions, roll-ups, reports or
+    // data-entry responses stays with the retired need…
+    expect(where.NOT).toMatchObject({
+      status: { in: ['DRAFT', 'SUBMITTED', 'REJECTED', 'APPROVED'] },
+      responseAnswers: { none: {} },
+      sessions: { none: {} },
+      scoreRollups: { none: {} },
+      reports: { none: {} },
+      builderResponses: { none: {} },
+    });
+    // …everything else still moves, whatever its kind.
+    expect(tx.surveyResponse.findMany.mock.calls[0]![0].where).toEqual({ needId: 'b' });
+    expect(tx.survey.updateMany.mock.calls[0]![0]).toEqual({
+      where: { id: { in: ['sv-published'] } },
+      data: { needId: 'a' },
+    });
+  });
+
   it('still completes when tidying the cross-entity queue or re-scoring fails', async () => {
     const { svc, tx, tenant, priority, audit } = setup();
     pair(tx);

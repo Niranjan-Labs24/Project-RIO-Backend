@@ -60,6 +60,36 @@ const TRANSFERABLE = [
   { model: "ResponseQualityResult", delegate: "responseQualityResult" },
 ] as const;
 
+/**
+ * UAT SVB-12 (49 re-fix part 2): which of the retired need's rows stay behind.
+ *
+ * A survey that was never published and holds no data (no answers, sessions,
+ * score roll-ups, reports or data-entry responses) is only a draft built from
+ * the RETIRED need's own classification. Moving it made the survivor carry a
+ * second survey with another domain's questions — a Health need showed
+ * Infrastructure questions (INF-10, INF-11, ...) in the Survey Builder, which
+ * resolves a need's survey by version and could pick the moved draft. Such a
+ * draft is not evidence, so it stays with the retired need (still reachable
+ * through it) and the survivor keeps the survey built from its own domain.
+ * Anything carrying data still moves, so Q50's "nothing is lost" holds.
+ */
+const KEEP_WITH_RETIRED: Partial<Record<(typeof TRANSFERABLE)[number]["model"], object>> = {
+  Survey: {
+    status: { in: ["DRAFT", "SUBMITTED", "REJECTED", "APPROVED"] },
+    responseAnswers: { none: {} },
+    sessions: { none: {} },
+    scoreRollups: { none: {} },
+    reports: { none: {} },
+    builderResponses: { none: {} },
+  },
+};
+
+/** Rows of `model` on `needId` that a merge moves to the survivor. */
+function transferWhere(model: (typeof TRANSFERABLE)[number]["model"], needId: string): object {
+  const keep = KEEP_WITH_RETIRED[model];
+  return keep ? { needId, NOT: keep } : { needId };
+}
+
 export interface MergeHistoryItem {
   id: string;
   survivor: { id: string; reference: string; title: string } | null;
@@ -128,7 +158,7 @@ export class NeedMergeService {
       const transfers: { entityType: string; count: number }[] = [];
       let totalTransfers = 0;
       for (const entry of TRANSFERABLE) {
-        const count = await this.countFor(tx, entry.delegate, retiredNeedId);
+        const count = await this.countFor(tx, entry, retiredNeedId);
         if (count > 0) {
           transfers.push({ entityType: entry.model, count });
           totalTransfers += count;
@@ -300,7 +330,7 @@ export class NeedMergeService {
       // 1. Move everything, recording where each item came from (Q50).
       let transferred = 0;
       for (const entry of TRANSFERABLE) {
-        const ids = await this.idsFor(tx, entry.delegate, retired.id);
+        const ids = await this.idsFor(tx, entry, retired.id);
         if (ids.length === 0) continue;
         await this.reassign(tx, entry.delegate, ids, survivor.id);
         await tx.needMergeTransfer.createMany({
@@ -739,19 +769,19 @@ export class NeedMergeService {
 
   private countFor(
     tx: Prisma.TransactionClient,
-    name: string,
+    entry: (typeof TRANSFERABLE)[number],
     needId: string,
   ): Promise<number> {
-    return this.delegate(tx, name).count({ where: { needId } });
+    return this.delegate(tx, entry.delegate).count({ where: transferWhere(entry.model, needId) });
   }
 
   private async idsFor(
     tx: Prisma.TransactionClient,
-    name: string,
+    entry: (typeof TRANSFERABLE)[number],
     needId: string,
   ): Promise<string[]> {
-    const rows = await this.delegate(tx, name).findMany({
-      where: { needId },
+    const rows = await this.delegate(tx, entry.delegate).findMany({
+      where: transferWhere(entry.model, needId),
       select: { id: true },
     });
     return rows.map((r) => r.id);
