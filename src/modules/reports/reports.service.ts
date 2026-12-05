@@ -3,8 +3,8 @@ import { ROLE_KEYS } from '../../rbac/role-keys';
 import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException } from "@nestjs/common";
 import { ReportSummaryService, type ReportDataSnapshot } from "./report-summary.service";
 import { TenantPrismaService } from "../../tenancy/tenant-prisma.service";
-import { getOrgStore, requireActor, requireOrgId } from "../../tenancy/org-context";
-import { can, ROLE_MATRIX } from "../../rbac/role-matrix";
+import { getOrgStore, requireActor, requireOrgId, orgContext } from "../../tenancy/org-context";
+import { can, ROLE_MATRIX, roleByKey } from "../../rbac/role-matrix";
 import { AuditService } from "../audit/audit.service";
 import { requireNonBlank } from "../../common/validation/require-non-blank";
 import {
@@ -196,6 +196,42 @@ export class ReportsService {
         error: { code: "SURVEY_ID_REQUIRED", message: `${payload.reportType} requires a surveyId.` },
       });
     }
+
+    // Cross-entity authors (e.g. System Admin) hold no studies or surveys in
+    // their own org, so a study-scoped report generated under their own org
+    // context 404s every survey/study lookup ("survey not found"). When such a
+    // caller names a study, generate and store the report in the org that
+    // actually owns that study, by running the whole operation in that org's
+    // context. Study-less types (platform-wide aggregates) keep the caller's
+    // own org, exactly as before.
+    const store = getOrgStore();
+    const isCrossEntity = roleByKey(store?.role ?? "")?.crossEntity === true;
+    if (store && isCrossEntity && payload.studyId) {
+      const targetOrgId = await this.resolveStudyOrg(payload.studyId);
+      return orgContext.run({ ...store, orgId: targetOrgId }, () => this.createInOrg(payload));
+    }
+    return this.createInOrg(payload);
+  }
+
+  // Resolve the org that owns a study, via the cross-org read client — a
+  // cross-entity caller's own org GUC cannot see another org's study row.
+  private async resolveStudyOrg(studyId: string): Promise<string> {
+    const study = await this.tenant.runAsSupervisor((tx) =>
+      tx.study.findUnique({ where: { id: studyId }, select: { orgId: true } }),
+    );
+    if (!study?.orgId) {
+      throw new NotFoundException({
+        error: { code: "STUDY_NOT_FOUND", message: "Study not found" },
+      });
+    }
+    return study.orgId;
+  }
+
+  // The generation + persistence body of create(). Runs entirely in whatever
+  // org context is in scope — the caller's own org, or (for a cross-entity
+  // author naming a study) the study's owning org set by create() above.
+  private async createInOrg(payload: CreateReportPayload): Promise<Report> {
+    const meta = REPORT_TYPE_META[payload.reportType];
     // A surveyId that belongs to a different study would silently produce a
     // report whose header says one study and whose numbers come from another.
     if (payload.surveyId) await this.assertSurveyInStudy(payload.surveyId, payload.studyId);
