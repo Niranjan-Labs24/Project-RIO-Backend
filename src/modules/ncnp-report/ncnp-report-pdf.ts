@@ -1187,7 +1187,7 @@ function renderPages(
   drawPageFrame(pdf);
   pdf.y = TOP;
   pdf.anchor(CONTENTS_ANCHOR);
-  pdf.text(LEFT, 9, true, T('BOSLA PLATFORM — NATIONAL COUNCIL FOR NGO PARTNERSHIPS'), ACCENT);
+  pdf.text(LEFT, 9, true, T('BOSLA PLATFORM — NATIONAL CENTER FOR NON-PROFIT SECTOR'), ACCENT);
 
   // Page badge + report ID pinned top-right, drawn against the eyebrow
   // line's y rather than the left column's flow below — text() positions
