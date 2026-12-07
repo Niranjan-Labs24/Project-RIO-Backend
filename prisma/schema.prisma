@@ -1331,6 +1331,12 @@ model StudyTypeOption {
   // arabic-translation-client-approved.md); nullable + English-fallback for
   // any future value added before its Arabic text is supplied.
   nameAr       String?  @map("name_ar") @db.VarChar(100)
+  // UAT STU-05 (24 items) — the short explanation shown under each option in
+  // the Study Type selector, in English and Arabic. Client-supplied wording for
+  // the four types is filled in by migration 20261207000100; null on a type
+  // added later until an admin writes one in Methodology Configuration.
+  description   String?  @db.VarChar(300)
+  descriptionAr String?  @map("description_ar") @db.VarChar(300)
   displayOrder Int      @default(0) @map("display_order")
   isActive     Boolean  @default(true) @map("is_active")
   createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(6)

@@ -70,13 +70,15 @@ export class StudyConfigService {
     return this.toOption(await this.setActive(this.prisma.needThemeOption, id, isActive, 'Need Theme'));
   }
 
+  // UAT STU-05 — Study Types are the one list that also stores a description
+  // (EN + AR), hence `withDescriptions`.
   async createStudyType(payload: CreateStudyConfigOptionPayload): Promise<StudyConfigOption> {
-    const row = await this.createOption(this.prisma.studyTypeOption, payload, 'Study Type');
+    const row = await this.createOption(this.prisma.studyTypeOption, payload, 'Study Type', true);
     return this.toOption(row);
   }
 
   async updateStudyType(id: string, payload: UpdateStudyConfigOptionPayload): Promise<StudyConfigOption> {
-    const row = await this.updateOption(this.prisma.studyTypeOption, id, payload, 'Study Type');
+    const row = await this.updateOption(this.prisma.studyTypeOption, id, payload, 'Study Type', true);
     return this.toOption(row);
   }
 
@@ -193,16 +195,23 @@ export class StudyConfigService {
   private async createOption(
     delegate: {
       create: (args: {
-        data: { name: string; nameAr?: string; displayOrder?: number };
+        data: {
+          name: string; nameAr?: string; displayOrder?: number;
+          description?: string | null; descriptionAr?: string | null;
+        };
       }) => Promise<StudyConfigOptionRow>;
     },
     payload: CreateStudyConfigOptionPayload,
     kind: string,
+    withDescriptions = false,
   ): Promise<StudyConfigOptionRow> {
     let row: StudyConfigOptionRow;
     try {
       row = await delegate.create({
-        data: { name: payload.name, nameAr: payload.nameAr, displayOrder: payload.displayOrder },
+        data: {
+          name: payload.name, nameAr: payload.nameAr, displayOrder: payload.displayOrder,
+          ...(withDescriptions ? descriptionData(payload) : {}),
+        },
       });
     } catch (err) {
       if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002') {
@@ -222,6 +231,12 @@ export class StudyConfigService {
       changes: [
         { field: 'Name', before: null, after: row.name },
         { field: 'Arabic name', before: null, after: row.nameAr },
+        ...(withDescriptions
+          ? [
+              { field: 'Description', before: null, after: row.description ?? null },
+              { field: 'Arabic description', before: null, after: row.descriptionAr ?? null },
+            ]
+          : []),
         { field: 'Display order', before: null, after: row.displayOrder },
       ],
     });
@@ -233,22 +248,30 @@ export class StudyConfigService {
       findUnique: (args: { where: { id: string } }) => Promise<StudyConfigOptionRow | null>;
       update: (args: {
         where: { id: string };
-        data: { name?: string; nameAr?: string; displayOrder?: number };
+        data: {
+          name?: string; nameAr?: string; displayOrder?: number;
+          description?: string | null; descriptionAr?: string | null;
+        };
       }) => Promise<StudyConfigOptionRow>;
     },
     id: string,
     payload: UpdateStudyConfigOptionPayload,
     kind: string,
+    withDescriptions = false,
   ): Promise<StudyConfigOptionRow> {
     const existing = await delegate.findUnique({ where: { id } });
     if (!existing) {
       throw new NotFoundException({ error: { code: 'OPTION_NOT_FOUND', message: 'Option not found.' } });
     }
+    const descriptions = withDescriptions ? descriptionData(payload) : {};
     let row: StudyConfigOptionRow;
     try {
       row = await delegate.update({
         where: { id },
-        data: { name: payload.name, nameAr: payload.nameAr, displayOrder: payload.displayOrder },
+        data: {
+          name: payload.name, nameAr: payload.nameAr, displayOrder: payload.displayOrder,
+          ...descriptions,
+        },
       });
     } catch (err) {
       if (err instanceof Prisma.PrismaClientKnownRequestError) {
@@ -269,6 +292,12 @@ export class StudyConfigService {
     }
     if (payload.nameAr !== undefined && payload.nameAr !== existing.nameAr) {
       changes.push({ field: 'Arabic name', before: existing.nameAr, after: payload.nameAr });
+    }
+    if (descriptions.description !== undefined && descriptions.description !== (existing.description ?? null)) {
+      changes.push({ field: 'Description', before: existing.description ?? null, after: descriptions.description });
+    }
+    if (descriptions.descriptionAr !== undefined && descriptions.descriptionAr !== (existing.descriptionAr ?? null)) {
+      changes.push({ field: 'Arabic description', before: existing.descriptionAr ?? null, after: descriptions.descriptionAr });
     }
     if (payload.displayOrder !== undefined && payload.displayOrder !== existing.displayOrder) {
       changes.push({ field: 'Display order', before: existing.displayOrder, after: payload.displayOrder });
@@ -322,8 +351,26 @@ export class StudyConfigService {
       id: row.id,
       name: row.name,
       nameAr: row.nameAr,
+      // Only Study Type rows carry these columns (UAT STU-05).
+      ...('description' in row ? { description: row.description ?? null } : {}),
+      ...('descriptionAr' in row ? { descriptionAr: row.descriptionAr ?? null } : {}),
       displayOrder: row.displayOrder,
       isActive: row.isActive,
     };
   }
+}
+
+/** UAT STU-05 — trims the descriptions; an empty one clears the stored text
+ *  (null), and one left out of the payload is not touched. */
+function descriptionData(payload: { description?: string; descriptionAr?: string }): {
+  description?: string | null;
+  descriptionAr?: string | null;
+} {
+  const clean = (v: string | undefined) => (v === undefined ? undefined : v.trim() || null);
+  const out: { description?: string | null; descriptionAr?: string | null } = {};
+  const description = clean(payload.description);
+  const descriptionAr = clean(payload.descriptionAr);
+  if (description !== undefined) out.description = description;
+  if (descriptionAr !== undefined) out.descriptionAr = descriptionAr;
+  return out;
 }
