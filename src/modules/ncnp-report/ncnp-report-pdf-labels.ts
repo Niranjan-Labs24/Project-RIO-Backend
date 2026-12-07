@@ -86,7 +86,7 @@ export const NCNP_PDF_AR: Record<string, string> = {
   "Public Surveys": "الاستبيانات العامة",
   "Published": "منشور",
   "RESPONSES": "الاستجابات",
-  "BOSLA PLATFORM — NATIONAL COUNCIL FOR NGO PARTNERSHIPS": "منصة بوصلة — المجلس الوطني لشراكات الكيانات غير الربحية",
+  "BOSLA PLATFORM — NATIONAL CENTER FOR NON-PROFIT SECTOR": "منصة بوصلة — المركز الوطني لتنمية القطاع غير الربحي",
   "Region": "المنطقة",
   "Region-level only — no GPS coordinates for individual governorates.": "على مستوى المنطقة فقط — لا توجد إحداثيات GPS لمحافظات فردية.",
   "Rejected": "مرفوض",
