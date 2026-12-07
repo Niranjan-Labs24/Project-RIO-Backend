@@ -15,7 +15,7 @@ import { DataCleaningService } from '../data-cleaning/data-cleaning.service';
 import { NeedThemesService } from './need-themes.service';
 import { NeedSummaryService } from './need-summary.service';
 import { auditFieldLabel } from '../audit/audit-field-labels';
-import { NEED_EDITABLE_STATUSES, type CreateNeedPayload, type MergedNeed, type Need, type NeedRow, type UpdateNeedPayload } from './needs.types';
+import { NEED_EDITABLE_STATUSES, type CreateNeedPayload, type MergedNeed, type Need, type NeedRow, type NeedSeverity, type UpdateNeedPayload } from './needs.types';
 
 
 const DIFF_FIELDS = ['title', 'statement', 'village', 'referenceId', 'affectedPeople', 'affectedHouseholds','affectedPopulation'] as const;
@@ -630,6 +630,95 @@ export class NeedsService {
       return this.toNeedRow(updatedRaw);
     });
     return this.toNeed(updated, await this.resolveUserName(updated.createdBy));
+  }
+
+  /**
+   * UAT PRI-05 (49 items) — the need's severity as the need page shows it: the
+   * value calculated from survey responses when the need's survey has scored
+   * results, otherwise the value entered by hand (with its reason).
+   */
+  async getSeverity(needId: string): Promise<NeedSeverity> {
+    const { need, surveySeverity } = await this.tenant.runInOrgContext(async (tx) => {
+      const need = await tx.need.findUnique({ where: { id: needId } });
+      if (!need || need.deletedAt) {
+        throw new NotFoundException({ error: { code: 'NEED_NOT_FOUND', message: 'Need not found' } });
+      }
+      return { need, surveySeverity: await this.surveySeverity(tx, needId) };
+    });
+    return {
+      surveySeverity,
+      manualSeverity: need.manualSeverity ?? null,
+      manualSeverityReason: need.manualSeverityReason ?? null,
+      manualSeveritySetByName: need.manualSeveritySetBy ? await this.resolveUserName(need.manualSeveritySetBy) : null,
+      manualSeveritySetAt: need.manualSeveritySetAt?.toISOString() ?? null,
+    };
+  }
+
+  /**
+   * UAT PRI-05 — set the severity by hand, for a need with no survey data.
+   * The reason is mandatory, and a need whose survey has scored results is
+   * refused: its severity comes from the responses and is never overridden.
+   * Each change is recorded in the Audit Log.
+   */
+  async setManualSeverity(needId: string, severity: number, reason: string): Promise<NeedSeverity> {
+    const why = reason.trim();
+    if (!why) {
+      throw new BadRequestException({
+        error: { code: 'SEVERITY_REASON_REQUIRED', message: 'Please enter the reason for the severity before saving.' },
+      });
+    }
+    await this.tenant.runInOrgContext(async (tx) => {
+      const need = await tx.need.findUnique({ where: { id: needId } });
+      if (!need || need.deletedAt) {
+        throw new NotFoundException({ error: { code: 'NEED_NOT_FOUND', message: 'Need not found' } });
+      }
+      if ((await this.surveySeverity(tx, needId)) !== null) {
+        throw new BadRequestException({
+          error: {
+            code: 'SEVERITY_FROM_SURVEY',
+            message: "This need's severity is calculated from its survey responses and can't be changed.",
+          },
+        });
+      }
+      await tx.need.update({
+        where: { id: needId },
+        data: {
+          manualSeverity: severity,
+          manualSeverityReason: why,
+          manualSeveritySetBy: requireActor(),
+          manualSeveritySetAt: new Date(),
+        },
+      });
+      const changes: AuditChange[] = [];
+      if (need.manualSeverity !== severity) {
+        changes.push({ field: 'Severity (entered manually)', before: need.manualSeverity, after: severity });
+      }
+      if (need.manualSeverityReason !== why) {
+        changes.push({ field: 'Reason for the severity and supporting evidence', before: need.manualSeverityReason, after: why });
+      }
+      if (changes.length) {
+        await this.audit.record({
+          action: 'edit',
+          entityType: 'need',
+          entityId: needId,
+          entityLabel: need.title.slice(0, 80),
+          changes,
+          sourceRef: need.referenceId,
+        });
+      }
+    });
+    return this.getSeverity(needId);
+  }
+
+  /** The need's severity from its survey responses (the OVERALL score of its
+   *  latest scored survey), or null when no survey has scored results. */
+  private async surveySeverity(tx: Prisma.TransactionClient, needId: string): Promise<number | null> {
+    const rollup = await tx.scoreRollup.findFirst({
+      where: { survey: { needId }, rollupLevel: 'OVERALL', severityScore: { not: null } },
+      orderBy: { id: 'desc' },
+      select: { severityScore: true },
+    });
+    return rollup?.severityScore != null ? Number(rollup.severityScore) : null;
   }
 
   // Same editability rule as update() — a Need can only be removed while

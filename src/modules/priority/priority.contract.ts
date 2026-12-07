@@ -49,3 +49,18 @@ export const SetNeedUrgencyBody = registerSchema(
   ),
 );
 export type SetNeedUrgencyDto = Static<typeof SetNeedUrgencyBody>;
+
+// UAT PRI-05 (49 items) — severity entered by hand for a need with no survey
+// data. Whole number 0-100; the reason is mandatory (a blank one is refused by
+// the service with SEVERITY_REASON_REQUIRED, so the message can be specific).
+export const SetNeedManualSeverityBody = registerSchema(
+  'SetNeedManualSeverityBody',
+  T.Object(
+    {
+      severity: T.Integer({ minimum: 0, maximum: 100 }),
+      reason: T.String({ maxLength: 2000 }),
+    },
+    { additionalProperties: false },
+  ),
+);
+export type SetNeedManualSeverityDto = Static<typeof SetNeedManualSeverityBody>;

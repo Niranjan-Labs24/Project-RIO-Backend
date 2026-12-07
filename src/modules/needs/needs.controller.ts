@@ -11,8 +11,10 @@ import { NeedsImportService } from './needs-import.service';
 import type { BulkImportNeedsPayload, ImportNeedsResult, PdfPreviewResult } from './needs-import.types';
 import { NeedsService } from './needs.service';
 import { NeedThemesService } from './need-themes.service';
-import { SetNeedUrgencyBody, type SetNeedUrgencyDto } from '../priority/priority.contract';
-import type { CreateNeedPayload, MergedNeed, Need, UpdateNeedPayload } from './needs.types';
+import {
+  SetNeedManualSeverityBody, SetNeedUrgencyBody, type SetNeedManualSeverityDto, type SetNeedUrgencyDto,
+} from '../priority/priority.contract';
+import type { CreateNeedPayload, MergedNeed, Need, NeedSeverity, UpdateNeedPayload } from './needs.types';
 
 const MAX_IMPORT_FILE_SIZE_BYTES = 10 * 1024 * 1024;
 
@@ -143,6 +145,25 @@ export class NeedsController {
     @Body(new TypeBoxValidationPipe(SetNeedUrgencyBody)) body: SetNeedUrgencyDto,
   ): Promise<Need> {
     return this.needs.setUrgency(needId, body.urgency);
+  }
+
+  /**
+   * UAT PRI-05 (49 items) — severity for a need with no survey data. Read on
+   * the same gate as the priority score; set on the same gate as urgency.
+   */
+  @Get('needs/:needId/severity')
+  @RequirePermission('priorityScoring', 'read')
+  getSeverity(@Param('needId', new UuidParamPipe()) needId: string): Promise<NeedSeverity> {
+    return this.needs.getSeverity(needId);
+  }
+
+  @Patch('needs/:needId/severity')
+  @RequirePermission('priorityScoring', 'write')
+  setManualSeverity(
+    @Param('needId', new UuidParamPipe()) needId: string,
+    @Body(new TypeBoxValidationPipe(SetNeedManualSeverityBody)) body: SetNeedManualSeverityDto,
+  ): Promise<NeedSeverity> {
+    return this.needs.setManualSeverity(needId, body.severity, body.reason);
   }
 
   /** RIO-FR-003 AC 6 — re-run theme extraction after the statement changed. */

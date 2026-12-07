@@ -245,3 +245,15 @@ export const EVIDENCE_EDITABLE_STATUSES: readonly NeedStatus[] = [
   ...NEED_EDITABLE_STATUSES,
   'ai_classified',
 ];
+
+/** UAT PRI-05 (49 items) — a need's severity as the need page shows it. */
+export interface NeedSeverity {
+  /** From the survey responses (0-100); null when no survey has scored results.
+   *  When set, the manual value can't be changed. */
+  surveySeverity: number | null;
+  /** Entered by hand (0-100) for a need with no survey data. */
+  manualSeverity: number | null;
+  manualSeverityReason: string | null;
+  manualSeveritySetByName: string | null;
+  manualSeveritySetAt: string | null;
+}
