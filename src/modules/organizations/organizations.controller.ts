@@ -1,9 +1,11 @@
 import { UuidParamPipe } from '../../common/pipes/uuid-param.pipe';
-import { Body, Controller, Get, Param, Patch, Post, Query } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Param, Patch, Post, Query } from '@nestjs/common';
 import { RequirePermission } from '../../common/guards/permission.guard';
 import { TypeBoxValidationPipe } from '../../contract/validation.pipe';
 import { parseIntParam } from '../../common/http/query.util';
 import {
+  DeclineOrganizationBody,
+  type DeclineOrganizationDto,
   CreateOrganizationBody, SetCatalogDefaultBody, UpdateOrganizationBody, UpdateOrganizationStatusBody,
   type SetCatalogDefaultDto,
 } from './organizations.contract';
@@ -11,7 +13,7 @@ import { OrganizationsService } from './organizations.service';
 import { UsersService } from '../users/users.service';
 import { AssignNgoAdminBody, UpdateUserRoleBody, UpdateUserStatusBody, InviteUserBody } from '../users/users.contract';
 import type {
-  CreateOrganizationPayload, Organization, OrganizationSummary, UpdateOrganizationPayload, UpdateOrganizationStatusPayload,
+  CreateOrganizationPayload, DeclinedOrganization, Organization, OrganizationSummary, UpdateOrganizationPayload, UpdateOrganizationStatusPayload,
 } from './organizations.types';
 import type {
   AssignNgoAdminPayload, InviteUserPayload, InviteUserResponse, OrgUser, UpdateUserRolePayload, UpdateUserStatusPayload,
@@ -49,6 +51,13 @@ export class OrganizationsController {
     return this.orgs.listAll({ limit: parseIntParam(limit), offset: parseIntParam(offset) });
   }
 
+  // UAT ORG-09 — declined registrations (the "Declined" status filter).
+  @Get('declined')
+  @RequirePermission('entityTeam', 'read')
+  listDeclined(): Promise<DeclinedOrganization[]> {
+    return this.orgs.listDeclined();
+  }
+
   @Get(':id')
   @RequirePermission('entityTeam', 'read')
   getById(@Param('id', new UuidParamPipe()) id: string): Promise<OrganizationSummary> {
@@ -73,6 +82,17 @@ export class OrganizationsController {
   @RequirePermission('entityTeam', 'approve')
   approve(@Param('id', new UuidParamPipe()) id: string): Promise<OrganizationSummary> {
     return this.orgs.approve(id);
+  }
+
+  // UAT ORG-09 (49 items) — same flow and authority as approve.
+  @Post(':id/decline')
+  @HttpCode(204)
+  @RequirePermission('entityTeam', 'approve')
+  decline(
+    @Param('id', new UuidParamPipe()) id: string,
+    @Body(new TypeBoxValidationPipe(DeclineOrganizationBody)) body: DeclineOrganizationDto,
+  ): Promise<void> {
+    return this.orgs.decline(id, body.reason);
   }
 
   @Post()

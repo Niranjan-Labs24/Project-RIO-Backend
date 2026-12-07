@@ -490,6 +490,35 @@ export class MailerService {
   }
 
   /**
+   * UAT ORG-09 (49 items) — a declined registration. Same layout, language
+   * and wording pattern as the approval (temporary-password) email, per the
+   * client; carries the reviewer's reason. Soft-fail like every other send.
+   */
+  async sendRegistrationDeclined(
+    email: string,
+    orgName: string,
+    reason: string,
+    locale: SupportedLocale = 'ar',
+  ): Promise<boolean> {
+    if (!this.client) return false;
+    try {
+      const { error } = await this.client.emails.send({
+        from: this.config.mailFrom,
+        to: email,
+        subject: locale === 'ar' ? `طلب التسجيل في بوصلة — ${orgName}` : `Your Bosla registration — ${orgName}`,
+        text: registrationDeclinedText({ orgName, email, reason }, locale),
+        html: registrationDeclinedHtml({ orgName, email, reason }, locale),
+      });
+      if (!error) return true;
+      this.logger.error(`Failed to email registration decline to ${redactEmail(email)}: ${error.name} ${error.message}`);
+    } catch (err) {
+      this.logger.error(`Failed to email registration decline to ${redactEmail(email)}`, err as Error);
+    }
+    this.recordSendFailure('registration_declined', redactEmail(email), { attempts: 1 });
+    return false;
+  }
+
+  /**
    * Forgot-password reset link. Same soft-fail contract as every other send
    * here — the caller (AuthService.forgotPassword) always returns a generic
    * "if that email exists..." response regardless of what this returns, so
@@ -1543,6 +1572,86 @@ function sharingRequestDecidedHtml(
                     </td>
                   </tr>
                 </table>
+              </td>
+            </tr>
+          </table>
+        </td>
+      </tr>
+    </table>
+  </body>
+</html>`;
+}
+
+interface RegistrationDeclinedEmailInput {
+  orgName: string;
+  email: string;
+  reason: string;
+}
+
+// UAT ORG-09 — mirrors temporaryPasswordText/Html (same greeting, card and
+// footer), with the decline reason in place of the sign-in details.
+function registrationDeclinedText({ orgName, email, reason }: RegistrationDeclinedEmailInput, locale: SupportedLocale): string {
+  if (locale === 'ar') {
+    return (
+      `مرحبًا بك في بوصلة، ${orgName}.\n\n` +
+      `نعتذر، لم تتم الموافقة على طلب تسجيل كيانك.\n\n` +
+      `مساحة العمل: ${orgName}\n` +
+      `البريد الإلكتروني: ${email}\n` +
+      `سبب عدم الموافقة: ${reason}\n\n` +
+      `يمكنك تقديم طلب تسجيل جديد بنفس رقم التسجيل بعد معالجة السبب المذكور.`
+    );
+  }
+  return (
+    `Welcome to Bosla, ${orgName}.\n\n` +
+    `We're sorry, your organization's registration was not approved.\n\n` +
+    `Workspace: ${orgName}\n` +
+    `Email: ${email}\n` +
+    `Reason: ${reason}\n\n` +
+    `You can register again with the same registration number once the reason above has been addressed.`
+  );
+}
+
+function registrationDeclinedHtml({ orgName, email, reason }: RegistrationDeclinedEmailInput, locale: SupportedLocale): string {
+  const ar = locale === 'ar';
+  const esc = (value: string): string =>
+    value
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+  const label = (text: string) =>
+    `<p style="margin:0 0 4px;font-size:12px;color:#6b7280;text-transform:uppercase;letter-spacing:0.5px;">${text}</p>`;
+  const value = (text: string, last = false) =>
+    `<p style="margin:0 0 ${last ? 0 : 16}px;font-size:14px;color:#111827;font-weight:600;white-space:pre-wrap;">${esc(text)}</p>`;
+  return `
+<!doctype html>
+<html>${lightModeEmailHead({ page: '#f4f5f7', card: '#ffffff', header: '#145463' })}
+  <body class="email-page" style="margin:0;padding:0;background-color:#f4f5f7;font-family:'IBM Plex Sans Arabic',-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;">
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" bgcolor="#f4f5f7" class="email-page" style="background-color:#f4f5f7;padding:32px 16px;">
+      <tr>
+        <td align="center">
+          <table role="presentation" width="480" cellpadding="0" cellspacing="0" bgcolor="#ffffff" class="email-card" style="max-width:480px;width:100%;background-color:#ffffff;border-radius:12px;overflow:hidden;">
+            <tr>
+              <td bgcolor="#145463" class="email-header" style="background-color:#145463;padding:24px 32px;">
+                ${emailMasthead(ar)}
+              </td>
+            </tr>
+            <tr>
+              <td style="padding:32px;" dir="${ar ? 'rtl' : 'ltr'}" lang="${ar ? 'ar' : 'en'}">
+                <h1 style="margin:0 0 12px;font-size:20px;color:#111827;">${ar ? `مرحبًا بك في بوصلة، ${esc(orgName)}.` : `Welcome to Bosla, ${esc(orgName)}.`}</h1>
+                <p style="margin:0 0 24px;font-size:14px;line-height:1.6;color:#4b5563;">
+                  ${ar ? 'نعتذر، لم تتم الموافقة على طلب تسجيل كيانك.' : "We're sorry, your organization's registration was not approved."}
+                </p>
+                <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background-color:#f9fafb;border:1px solid #e5e7eb;border-radius:8px;margin-bottom:24px;">
+                  <tr>
+                    <td style="padding:16px 20px;">
+                      ${label(ar ? 'مساحة العمل' : 'Workspace')}${value(orgName)}
+                      ${label(ar ? 'البريد الإلكتروني' : 'Email')}${value(email)}
+                      ${label(ar ? 'سبب عدم الموافقة' : 'Reason')}${value(reason, true)}
+                    </td>
+                  </tr>
+                </table>
+                <p style="margin:0;font-size:12px;line-height:1.6;color:#6b7280;">
+                  ${ar ? 'يمكنك تقديم طلب تسجيل جديد بنفس رقم التسجيل بعد معالجة السبب المذكور.' : 'You can register again with the same registration number once the reason above has been addressed.'}
+                </p>
               </td>
             </tr>
           </table>

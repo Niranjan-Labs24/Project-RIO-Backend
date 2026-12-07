@@ -19,7 +19,7 @@ import { auditFieldLabel } from '../audit/audit-field-labels';
 import { toSaudiMobileE164 } from '../../common/validation/saudi-mobile';
 import {
   organizationLifecycleStatus,
-  type CreateOrganizationPayload, type Organization, type OrganizationSummary, type OrgRow, type UpdateOrganizationPayload,
+  type CreateOrganizationPayload, type DeclinedOrganization, type Organization, type OrganizationSummary, type OrgRow, type UpdateOrganizationPayload,
 } from './organizations.types';
 
 const DIFF_FIELDS = [
@@ -518,6 +518,87 @@ export class OrganizationsService {
     });
 
     return this.getById(id);
+  }
+
+  /**
+   * UAT ORG-09 (49 items) — decline a registration. Same flow and authority as
+   * approve(). The pending organisation is deleted with its users (cascade),
+   * so the same registration number can register again; the NGO Admin gets
+   * the decline email in Arabic, like the approval email; the Audit Log keeps
+   * the name, registration number, reason and who declined it.
+   */
+  async decline(id: string, reason: string): Promise<void> {
+    this.assertCrossEntity();
+    requireActor();
+    const trimmed = reason.trim();
+    if (!trimmed) {
+      throw new BadRequestException({ error: { code: 'DECLINE_REASON_REQUIRED', message: 'A reason is required to decline a registration.' } });
+    }
+    const current = (await this.tenant.runAsSupervisor((tx) =>
+      tx.organisation.findUnique({
+        where: { id },
+        include: { users: { where: { roleId: 'role_ngo_admin' }, take: 1, select: { id: true, email: true } } },
+      }),
+    )) as (RawOrgWithGeo & { users: { id: string; email: string }[] }) | null;
+    if (!current) throw new NotFoundException({ error: { code: 'ORG_NOT_FOUND', message: 'Organization not found' } });
+    if (current.approvedAt) {
+      throw new BadRequestException({ error: { code: 'ORG_ALREADY_APPROVED', message: 'This organization has already been approved.' } });
+    }
+    const admin = current.users[0];
+    const arabicName = await this.arabicEntityName(current.name);
+
+    await this.tenant.runAsOrg(id, (tx) => tx.organisation.delete({ where: { id } }));
+
+    if (admin) await this.mailer.sendRegistrationDeclined(admin.email, arabicName, trimmed, 'ar');
+
+    await this.audit.record({
+      action: 'ORGANIZATION_DECLINED',
+      // The organisation no longer exists: a platform-level (Global) entry.
+      organizationId: null,
+      entityType: 'organization',
+      entityId: current.id,
+      entityLabel: current.name,
+      changes: [
+        { field: 'Organization name', before: current.name, after: null },
+        { field: 'Registration number', before: current.registrationNumber ?? null, after: null },
+        { field: 'NGO Admin email', before: admin?.email ?? null, after: null },
+        { field: 'Reason', before: null, after: trimmed },
+      ],
+    });
+  }
+
+  /** UAT ORG-09 — declined registrations, newest first, read from the Audit
+   *  Log entries decline() writes (the organisations themselves are gone). */
+  async listDeclined(): Promise<DeclinedOrganization[]> {
+    this.assertCrossEntity();
+    return this.tenant.runAsSupervisor(async (tx) => {
+      const rows = await tx.auditLog.findMany({
+        where: { action: 'ORGANIZATION_DECLINED' },
+        orderBy: { createdAt: 'desc' },
+        take: 500,
+      });
+      const actorIds = [...new Set(rows.map((r) => r.actorUserId).filter((x): x is string => !!x))];
+      const actors = actorIds.length
+        ? await tx.user.findMany({ where: { id: { in: actorIds } }, select: { id: true, name: true } })
+        : [];
+      const actorName = new Map(actors.map((a) => [a.id, a.name]));
+      return rows.map((r) => {
+        const changes = ((r.metadata as { changes?: Array<{ field: string; before: unknown; after: unknown }> } | null)?.changes ?? []);
+        const pick = (field: string, side: 'before' | 'after'): string | null => {
+          const v = changes.find((c) => c.field === field)?.[side];
+          return typeof v === 'string' && v ? v : null;
+        };
+        return {
+          id: r.id,
+          name: pick('Organization name', 'before') ?? r.entityLabel,
+          registrationNumber: pick('Registration number', 'before'),
+          ngoAdminEmail: pick('NGO Admin email', 'before'),
+          reason: pick('Reason', 'after'),
+          declinedByName: r.actorUserId ? (actorName.get(r.actorUserId) ?? null) : null,
+          declinedAt: r.createdAt.toISOString(),
+        };
+      });
+    });
   }
 
   // Mirrors AuthService.resolveSignupConsents — both consents are required

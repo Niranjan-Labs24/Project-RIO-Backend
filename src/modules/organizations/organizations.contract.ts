@@ -103,3 +103,10 @@ export const UpdateOrganizationStatusBody = registerSchema(
   }),
 );
 export type UpdateOrganizationStatusDto = Static<typeof UpdateOrganizationStatusBody>;
+
+// UAT ORG-09 (49 items) — decline a registration; the reason is mandatory.
+export const DeclineOrganizationBody = registerSchema(
+  'DeclineOrganizationBody',
+  T.Object({ reason: T.String({ minLength: 1, maxLength: 1000 }) }),
+);
+export type DeclineOrganizationDto = Static<typeof DeclineOrganizationBody>;

@@ -154,3 +154,16 @@ export interface OrgRow {
   catalogDefaultVisible?: boolean;
   createdAt: Date;
 }
+
+/** UAT ORG-09 — a declined registration, as recorded in the Audit Log (the
+ *  organisation itself is deleted on decline). */
+export interface DeclinedOrganization {
+  /** The audit entry's id. */
+  id: string;
+  name: string;
+  registrationNumber: string | null;
+  ngoAdminEmail: string | null;
+  reason: string | null;
+  declinedByName: string | null;
+  declinedAt: string;
+}
