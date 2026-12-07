@@ -1,3 +1,4 @@
+import ExcelJS from "exceljs";
 import { describe, expect, it } from "vitest";
 import { buildCoreNeedsContent } from "./build-core-needs";
 import { buildCoreView, type CoreAudit } from "./core-needs-view";
@@ -250,7 +251,21 @@ describe("Core Needs Report, end to end", () => {
     const content = buildCoreNeedsContent({ inputs: merged, output: "FULL", domainKeys: null, filters: {}, generatedAt: AUDIT.generatedAt });
     const view = buildCoreView({ content, locale: "ar", aliases: NO_ALIASES, audit: AUDIT });
     expect(renderCoreNeedsPdf(view).subarray(0, 5).toString()).toBe("%PDF-");
-    expect((await renderCoreNeedsExcel(view)).subarray(0, 2).toString()).toBe("PK");
+    const xlsx = await renderCoreNeedsExcel(view);
+    expect(xlsx.subarray(0, 2).toString()).toBe("PK");
+    // UAT RPT-05 — the issued copy's stamp can't be edited: every sheet protected.
+    const wb = new ExcelJS.Workbook();
+    await wb.xlsx.load(xlsx as unknown as Parameters<typeof wb.xlsx.load>[0]);
+    for (const ws of wb.worksheets) {
+      expect((ws as unknown as { sheetProtection?: { sheet?: boolean } }).sheetProtection?.sheet, ws.name).toBe(true);
+    }
+    // The title and the stamp span the sheet and their rows are tall enough
+    // to show them whole (the reader can't resize a protected sheet).
+    const summary = wb.worksheets[0]!;
+    expect(summary.getCell("A1").isMerged).toBe(true);
+    expect(summary.getCell("A2").isMerged).toBe(true);
+    expect(summary.getCell("A2").text).toContain(view.footer.left);
+    expect(summary.getRow(1).height).toBeGreaterThanOrEqual(20);
   });
 });
 

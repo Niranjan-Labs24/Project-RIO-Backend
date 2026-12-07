@@ -5,6 +5,7 @@
 
 import ExcelJS from "exceljs";
 import type { Cell, CoreView } from "./core-needs-view";
+import { protectReportSheets } from "../excel-protect";
 
 // The identity, in ExcelJS's ARGB form. TEAL was FF155463 — one digit off
 // the guide's #145463, the same slip the PDF carried; TINT was a tint of its
@@ -196,6 +197,21 @@ export async function renderCoreNeedsExcel(v: CoreView): Promise<Buffer> {
     e.getColumn(3).width = 40;
   }
 
+  // Titles, notes and the "Issued by" stamp are one-cell rows. Left in column A
+  // alone they either ran off to the right or, wrapped, needed the whole
+  // column-A width per line (a combined NCNP title over many studies showed as
+  // one cut-off line). Each one now spans the sheet's columns and wraps;
+  // protectReportSheets then sizes the row to fit.
+  wb.eachSheet((ws) => {
+    const last = Math.max(2, ws.columnCount);
+    ws.eachRow((row) => {
+      const first = row.getCell(1);
+      if (row.actualCellCount !== 1 || !first.text || first.isMerged) return;
+      ws.mergeCells(row.number, 1, row.number, last);
+      first.alignment = { ...first.alignment, wrapText: true, vertical: "top" };
+    });
+  });
+
   // Arabic: every cell right-aligned and read right to left. Left to the
   // sheet's default, a cell opening with a Latin name ("Reviewer, …") or a
   // number aligned left on an otherwise right-to-left sheet.
@@ -212,5 +228,7 @@ export async function renderCoreNeedsExcel(v: CoreView): Promise<Buffer> {
   wb.eachSheet((ws) => {
     ws.headerFooter.oddFooter = `&C${issuer}`;
   });
+  // ...and the stamp can't be edited or deleted.
+  await protectReportSheets(wb);
   return Buffer.from(await wb.xlsx.writeBuffer());
 }

@@ -4,6 +4,7 @@ import type { DocSection, ReportDoc } from "./report-doc";
 import { hasArabic } from "./arabic-text";
 import type { SupportedLocale } from "../translation/translation.types";
 import { label } from "./i18n/report-labels";
+import { protectReportSheets } from "./excel-protect";
 
 // RIO-NFR-007 / RIO-NFR-008 — Excel (unlike the PDF path) needs no font
 // embedding: exceljs writes plain Unicode strings into the workbook's XML,
@@ -465,6 +466,8 @@ export async function renderReportExcel(
       sheet.headerFooter.oddFooter = `&C${footer}`;
     });
   }
+  // UAT RPT-05 — the stamp can't be edited or deleted.
+  await protectReportSheets(wb);
   const buf = await wb.xlsx.writeBuffer();
   return Buffer.from(buf);
 }
