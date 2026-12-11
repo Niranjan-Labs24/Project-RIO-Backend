@@ -205,6 +205,35 @@ describe("Core Needs Report, end to end", () => {
     }
   });
 
+  // Regression (UAT retest 43): gapType is a configurable option (the
+  // GapTypeOption table), not a fixed enum, so a Need can carry a value the
+  // i18n catalogue has no entry for — e.g. "Conflict-related" / "equity" an
+  // admin added, or any custom option. That used to make the view builder read
+  // an undefined label and throw `undefined.replace`, turning every report view
+  // into a 500 ("Couldn't load this report"). It must render instead: an option
+  // present in the catalogue by its wording, an unknown one by its stored value.
+  it("renders a gapType option with no catalogue entry instead of crashing", () => {
+    const withGap = (gap: string) =>
+      buildCoreNeedsContent({
+        inputs: { ...inputsFor("KINGDOM", null, null), gapTypeBySurvey: new Map([["survey-1", gap]]) },
+        output: "FULL",
+        domainKeys: null,
+        filters: { scopeLevel: "KINGDOM", unitId: null },
+        generatedAt: AUDIT.generatedAt,
+      });
+
+    for (const locale of ["en", "ar"] as const) {
+      // A seeded option that lives in the GapTypeOption table but was missing
+      // from the report catalogue — the exact UAT crash.
+      expect(() =>
+        buildCoreView({ content: withGap("Conflict-related"), locale, aliases: NO_ALIASES, audit: AUDIT }),
+      ).not.toThrow();
+      // A never-before-seen custom option still renders — by its stored value.
+      const view = buildCoreView({ content: withGap("made-up-option"), locale, aliases: NO_ALIASES, audit: AUDIT });
+      expect(JSON.stringify(view)).toContain("made-up-option");
+    }
+  });
+
   it("keeps only the chosen domains", () => {
     const content = build("KINGDOM", null, null, "FULL", ["HEALTH"]);
     expect(content.domains.map((d) => d.key)).toEqual(["HEALTH"]);

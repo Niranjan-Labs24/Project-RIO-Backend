@@ -147,7 +147,7 @@ export class OrganizationsService {
   }
 
   // System-Admin creates an org + optional first NGO Admin (invited) in one action.
-  async createWithAdmin(payload: CreateOrganizationPayload): Promise<Organization> {
+  async createWithAdmin(payload: CreateOrganizationPayload, ipAddress?: string | null): Promise<Organization> {
     this.assertCrossEntity();
     // UAT-12 — the first NGO Admin's mobile is mandatory (Saudi mobile only,
     // stored as +9665XXXXXXXX), same rule as self-signup. Only when an admin
@@ -251,6 +251,9 @@ export class OrganizationsService {
             data: consents.map((c) => ({
               orgId, userId: user.id, kind: c.kind, policyVersion: c.version,
               policyText: c.text, policyLocale: c.locale, acceptedAt: consentedAt,
+              // The admin created just above is always an NGO Admin; role KEY
+              // to match the other acceptance paths (POL-05 / RIO-NFR-002).
+              role: 'ngo_admin', ipAddress: ipAddress ?? null,
             })),
           });
         }

@@ -150,6 +150,20 @@ export class NeedsService {
       ],
     });
 
+    // POL-05 — the Data Capture Consent is a lightweight per-record
+    // confirmation, so the acceptance is recorded in the audit log against
+    // this Need's id (not as a standalone ConsentAcceptance document). Only
+    // when the save actually carried a ticked consent version.
+    if (payload.dataCaptureConsentVersion) {
+      await this.audit.record({
+        action: 'consent',
+        entityType: 'need',
+        entityId: created.id,
+        entityLabel: created.title.slice(0, 80),
+        metadata: { consent: 'data_capture', version: payload.dataCaptureConsentVersion },
+      });
+    }
+
     // Fire-and-forget: the client redirects to the Need workspace page
     // immediately and polls GET /needs/:id for the status to move past
     // `pending_ai_classification` (see the frontend's AiClassificationSection)

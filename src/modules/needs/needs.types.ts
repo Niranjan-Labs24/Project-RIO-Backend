@@ -184,6 +184,8 @@ export interface CreateNeedPayload {
   affectedPopulation?: number;
   affectedPeople?: number;
   affectedHouseholds?: number;
+  // POL-05 — version of the Data Capture Consent accepted at save time.
+  dataCaptureConsentVersion?: string;
 }
 
 export interface UpdateNeedPayload {

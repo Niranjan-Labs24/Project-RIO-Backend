@@ -778,8 +778,10 @@ export const REPORT_LABELS_EN = {
   "presentation.findQuality": "{valid} of {submitted} submitted responses are valid; {excluded} excluded.",
   "presentation.fitNo": "Not yet — below confidence threshold",
   "presentation.fitYes": "Yes — fit to publish",
+  "presentation.gapType.Conflict-related": "Conflict-related",
   "presentation.gapType.acute": "Acute",
   "presentation.gapType.chronic": "Chronic",
+  "presentation.gapType.equity": "Equity",
   "presentation.gapType.inequality": "Inequality",
   "presentation.gapType.seasonal": "Seasonal",
   "presentation.gapType.structural": "Structural",
@@ -1736,8 +1738,10 @@ export const REPORT_LABELS_AR: Record<ReportLabelKey, string> = {
   "presentation.findQuality": "{valid} من أصل {submitted} إجابة مُرسلة صالحة؛ واستُبعدت {excluded}.",
   "presentation.fitNo": "ليس بعد — دون حد الثقة",
   "presentation.fitYes": "نعم — صالح للنشر",
+  "presentation.gapType.Conflict-related": "متعلقة بالنزاع",
   "presentation.gapType.acute": "حادة",
   "presentation.gapType.chronic": "مزمنة",
+  "presentation.gapType.equity": "الإنصاف والمساواة",
   "presentation.gapType.inequality": "تفاوت بين الفئات",
   "presentation.gapType.seasonal": "موسمية",
   "presentation.gapType.structural": "هيكلية",
@@ -1927,4 +1931,4 @@ export const REPORT_LABELS_AR: Record<ReportLabelKey, string> = {
 };
 
 /** Fingerprint of the source namespace, for the drift check. */
-export const REPORT_LABELS_CHECKSUM = "067759b3640c908f";
+export const REPORT_LABELS_CHECKSUM = "e28fd5a759af3022";

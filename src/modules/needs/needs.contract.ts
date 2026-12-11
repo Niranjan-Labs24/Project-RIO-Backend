@@ -44,6 +44,11 @@ export const CreateNeedBody = registerSchema(
       // for why no GASTAT-derived value is offered here yet).
       affectedPeople: T.Optional(T.Integer({ minimum: 0 })),
       affectedHouseholds: T.Optional(T.Integer({ minimum: 0 })),
+      // POL-05 — the Data Capture Consent the user ticked when saving this
+      // manually-entered record (FR-001). The accepted version only; the
+      // consent itself is a lightweight per-record confirmation recorded in
+      // the audit log against this Need's id, not a standalone document.
+      dataCaptureConsentVersion: T.Optional(T.String({ maxLength: 64 })),
     },
     { additionalProperties: false },
   ),

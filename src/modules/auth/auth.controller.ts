@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { Body, Controller, DefaultValuePipe, Get, HttpCode, Post, Res } from '@nestjs/common';
+import { Body, Controller, DefaultValuePipe, Get, HttpCode, Ip, Post, Res } from '@nestjs/common';
 import type { Response } from 'express';
 import { ConfigService } from '../../config/config.service';
 import { Public } from '../../auth/public.decorator';
@@ -55,8 +55,9 @@ export class AuthController {
   @CsrfExempt()
   async signup(
     @Body(new TypeBoxValidationPipe(SignupBody)) body: SignupDto,
+    @Ip() ip: string,
   ): Promise<SignupPendingApprovalView> {
-    return this.auth.signup(body);
+    return this.auth.signup(body, ip);
   }
 
   // Open route, same reasoning as signup itself: it's called from the signup
@@ -172,12 +173,13 @@ export class AuthController {
     // reject outright. A body that IS sent still has to satisfy ConsentBody.
     @Body(new DefaultValuePipe({}), new TypeBoxValidationPipe(ConsentBody))
     body: ConsentDto,
+    @Ip() ip: string,
   ): Promise<{
     consentedAt: string;
     policyVersion: string | null;
     sharingPolicyVersion: string | null;
   }> {
-    return this.auth.consent(body);
+    return this.auth.consent(body, ip);
   }
 
   // Authenticated via requireActor() inside the service — no @RequirePermission,

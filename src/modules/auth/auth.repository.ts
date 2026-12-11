@@ -38,6 +38,10 @@ export interface CreateOrgAdminInput {
   centerIds: string[];
   // Both consents, accepted as part of registration itself.
   consents: ConsentAcceptanceInput[];
+  // POL-05 / RIO-NFR-002 — the request IP the registration (and thus the
+  // consent acceptance) came from. Optional: absent when the caller cannot
+  // be resolved to an address.
+  ipAddress?: string | null;
 }
 
 // TEMPORARY: the email provider's free-trial plan can only deliver to one
@@ -165,6 +169,10 @@ export class AuthRepository {
               policyText: c.text,
               policyLocale: c.locale,
               acceptedAt: consentedAt,
+              // The admin created just above is always an NGO Admin; captured
+              // as the role KEY to match re-acceptance (getOrgStore().role).
+              role: 'ngo_admin',
+              ipAddress: input.ipAddress ?? null,
             })),
           });
         }

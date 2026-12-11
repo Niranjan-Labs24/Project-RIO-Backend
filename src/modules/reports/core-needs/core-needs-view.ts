@@ -232,6 +232,18 @@ export function buildCoreView(input: CoreViewInput): CoreView {
     catalogueLabel(`core.${key}` as ReportLabelKey, locale, params);
   const nf = new Intl.NumberFormat(ar ? 'ar-SA-u-nu-latn' : 'en-US', { maximumFractionDigits: 1 });
   const n = (x: number | null | undefined): string => (x == null ? t('noValue') : nf.format(x));
+  // gapType is a user-configurable option (the GapTypeOption table), not a fixed
+  // enum, so a Need can carry a value the i18n catalogue has no entry for — e.g.
+  // an option an admin added ("equity", "Conflict-related") after the catalogue
+  // was last synced. An unknown key makes catalogueLabel() read `undefined` and
+  // crash the whole report view with a 500, so resolve it defensively: use the
+  // catalogue wording when it exists, otherwise fall back to the stored value —
+  // the same pattern the exclusion-reason labels use below. This must never
+  // throw, whatever option an entity has configured.
+  const gapTypeLabel = (gt: string): string => {
+    const key = `presentation.gapType.${gt}`;
+    return hasLabel(key) ? catalogueLabel(key, locale) : gt;
+  };
   // In Arabic a date or audit line opens with a right-to-left mark: next to a
   // name in Latin letters its digits otherwise join the Latin run and the
   // date reads "22 08:10 2026 أكتوبر".
@@ -775,9 +787,7 @@ export function buildCoreView(input: CoreViewInput): CoreView {
       : []),
     { text: actual(r.actual) },
     {
-      text: r.gapType
-        ? catalogueLabel(`presentation.gapType.${r.gapType}` as ReportLabelKey, locale)
-        : t('noValue'),
+      text: r.gapType ? gapTypeLabel(r.gapType) : t('noValue'),
     },
     {
       text: n(r.severity),
@@ -823,9 +833,7 @@ export function buildCoreView(input: CoreViewInput): CoreView {
           { text: k.band ? tierLabel(k.band, k.equityFlagged) : t('noValue'), tone: tone(k.band) },
           { text: fitShort(k.fit), tone: k.fit === 'FIT' ? 'low' : k.fit ? 'critical' : undefined },
           {
-            text: k.gapType
-              ? catalogueLabel(`presentation.gapType.${k.gapType}` as ReportLabelKey, locale)
-              : t('noValue'),
+            text: k.gapType ? gapTypeLabel(k.gapType) : t('noValue'),
           },
           ...(showTargetColumn
             ? [

@@ -219,7 +219,7 @@ export class AuthService {
    * single-screen gate the client shows. Each is written as its own
    * acceptance row so the two remain independently auditable.
    */
-  async consent(dto: ConsentDto = {}): Promise<{
+  async consent(dto: ConsentDto = {}, ipAddress?: string | null): Promise<{
     consentedAt: string;
     policyVersion: string | null;
     sharingPolicyVersion: string | null;
@@ -227,6 +227,9 @@ export class AuthService {
     const requestedLocale = dto.locale ?? DEFAULT_CONSENT_LOCALE;
     const actorId = requireActor();
     const orgId = requireOrgId();
+    // POL-05 / RIO-NFR-002 — the re-accepting user's own role, snapshotted
+    // onto each acceptance row alongside the request IP.
+    const actorRole = getOrgStore()?.role ?? null;
     const now = new Date();
     // Read outside the tenant transaction: consent_policies is a global
     // reference table with no RLS (see ConsentService), and resolving both
@@ -284,6 +287,8 @@ export class AuthService {
             policyText: consentPolicyTextFor(usePolicy, requestedLocale),
             policyLocale: resolveConsentLocale(usePolicy, requestedLocale),
             acceptedAt: now,
+            role: actorRole,
+            ipAddress: ipAddress ?? null,
           },
           {
             orgId,
@@ -293,6 +298,8 @@ export class AuthService {
             policyText: consentPolicyTextFor(dataSharing, requestedLocale),
             policyLocale: resolveConsentLocale(dataSharing, requestedLocale),
             acceptedAt: now,
+            role: actorRole,
+            ipAddress: ipAddress ?? null,
           },
         ],
       });
@@ -410,7 +417,7 @@ export class AuthService {
     return { verified: true };
   }
 
-  async signup(dto: SignupDto): Promise<SignupPendingApprovalView> {
+  async signup(dto: SignupDto, ipAddress?: string | null): Promise<SignupPendingApprovalView> {
     // The registration number must belong to an entity in the NIC registry —
     // checked before the duplicate lookup because "we've never heard of this
     // entity" is the more actionable answer, and because everything below
@@ -468,6 +475,8 @@ export class AuthService {
       governorateIds: dto.governorateIds,
       centerIds: dto.centerIds,
       consents,
+      // POL-05 / RIO-NFR-002 — recorded on each consent acceptance.
+      ipAddress,
     });
 
     // Attribute the audit entry to the new admin without issuing them a

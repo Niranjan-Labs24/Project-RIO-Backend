@@ -1,5 +1,5 @@
 import { UuidParamPipe } from '../../common/pipes/uuid-param.pipe';
-import { Body, Controller, Get, Param, Patch, Post, Query } from '@nestjs/common';
+import { Body, Controller, Get, Ip, Param, Patch, Post, Query } from '@nestjs/common';
 import { RequirePermission } from '../../common/guards/permission.guard';
 import { TypeBoxValidationPipe } from '../../contract/validation.pipe';
 import { parseIntParam } from '../../common/http/query.util';
@@ -77,8 +77,11 @@ export class OrganizationsController {
 
   @Post()
   @RequirePermission('entityTeam', 'create')
-  createWithAdmin(@Body(new TypeBoxValidationPipe(CreateOrganizationBody)) body: CreateOrganizationPayload): Promise<Organization> {
-    return this.orgs.createWithAdmin(body);
+  createWithAdmin(
+    @Body(new TypeBoxValidationPipe(CreateOrganizationBody)) body: CreateOrganizationPayload,
+    @Ip() ip: string,
+  ): Promise<Organization> {
+    return this.orgs.createWithAdmin(body, ip);
   }
 
   @Get(':id/users')
