@@ -171,3 +171,66 @@ describe.each(LISTS)(
     });
   },
 );
+
+// UAT STU-05 (24 items) — Study Types also store an English and Arabic
+// description, shown under each option in the Study Type selector.
+describe('StudyConfigService study type descriptions (STU-05)', () => {
+  const setup = () => {
+    const prisma = makeFakeTx();
+    const audit = { record: vi.fn().mockResolvedValue(undefined) };
+    return { prisma, audit, svc: new StudyConfigService(prisma as never, audit as never) };
+  };
+  const typed = (over: Record<string, unknown> = {}) =>
+    row({ description: 'Old text', descriptionAr: 'نص قديم', ...over });
+
+  it('returns the descriptions with each study type', async () => {
+    const { prisma, svc } = setup();
+    prisma.studyTypeOption.findMany.mockResolvedValue([typed()]);
+    const [option] = await svc.listStudyTypes();
+    expect(option).toMatchObject({ description: 'Old text', descriptionAr: 'نص قديم' });
+  });
+
+  it('saves trimmed descriptions on create and records them in the audit entry', async () => {
+    const { prisma, audit, svc } = setup();
+    prisma.studyTypeOption.create.mockResolvedValue(typed({ description: 'New', descriptionAr: 'جديد' }));
+    await svc.createStudyType({ name: 'Name', description: '  New  ', descriptionAr: ' جديد ' });
+    expect(prisma.studyTypeOption.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ description: 'New', descriptionAr: 'جديد' }),
+    });
+    expect(audit.record.mock.calls[0]![0].changes).toEqual(
+      expect.arrayContaining([
+        { field: 'Description', before: null, after: 'New' },
+        { field: 'Arabic description', before: null, after: 'جديد' },
+      ]),
+    );
+  });
+
+  it('updates a description with its before/after, clears one sent empty, and leaves one left out untouched', async () => {
+    const { prisma, audit, svc } = setup();
+    prisma.studyTypeOption.findUnique.mockResolvedValue(typed());
+    prisma.studyTypeOption.update.mockResolvedValue(typed({ description: 'New text', descriptionAr: null }));
+    await svc.updateStudyType('o1', { description: 'New text', descriptionAr: '   ' });
+    expect(prisma.studyTypeOption.update).toHaveBeenCalledWith({
+      where: { id: 'o1' },
+      data: expect.objectContaining({ description: 'New text', descriptionAr: null }),
+    });
+    expect(audit.record.mock.calls[0]![0].changes).toEqual([
+      { field: 'Description', before: 'Old text', after: 'New text' },
+      { field: 'Arabic description', before: 'نص قديم', after: null },
+    ]);
+
+    prisma.studyTypeOption.update.mockClear();
+    await svc.updateStudyType('o1', { name: 'Renamed' });
+    const data = prisma.studyTypeOption.update.mock.calls[0][0].data;
+    expect(data).not.toHaveProperty('description');
+    expect(data).not.toHaveProperty('descriptionAr');
+  });
+
+  it('never writes a description on the other option lists', async () => {
+    const { prisma, svc } = setup();
+    prisma.targetSectorOption.create.mockResolvedValue(row());
+    await svc.createTargetSector({ name: 'Name', description: 'ignored' } as never);
+    const data = prisma.targetSectorOption.create.mock.calls[0][0].data;
+    expect(data).not.toHaveProperty('description');
+  });
+});

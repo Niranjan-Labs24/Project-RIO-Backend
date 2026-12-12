@@ -4,10 +4,12 @@ import { CsrfExempt } from '../../common/guards/csrf.guard';
 import { Public } from '../../auth/public.decorator';
 import { RequirePermission } from '../../common/guards/permission.guard';
 import { TypeBoxValidationPipe } from '../../contract/validation.pipe';
-import { CreateStudyConfigOptionBody, UpdateStudyConfigOptionBody } from './study-config.contract';
+import {
+  CreateStudyConfigOptionBody, CreateStudyTypeBody, UpdateStudyConfigOptionBody, UpdateStudyTypeBody,
+} from './study-config.contract';
 import { StudyConfigService } from './study-config.service';
 import type {
-  CreateStudyConfigOptionDto, UpdateStudyConfigOptionDto,
+  CreateStudyConfigOptionDto, CreateStudyTypeDto, UpdateStudyConfigOptionDto, UpdateStudyTypeDto,
 } from './study-config.contract';
 import type { StudyConfigOption } from './study-config.types';
 
@@ -42,7 +44,7 @@ export class StudyConfigController {
   @Post('study-types')
   @RequirePermission('methodologyQuestionBank', 'write')
   createStudyType(
-    @Body(new TypeBoxValidationPipe(CreateStudyConfigOptionBody)) body: CreateStudyConfigOptionDto,
+    @Body(new TypeBoxValidationPipe(CreateStudyTypeBody)) body: CreateStudyTypeDto,
   ): Promise<StudyConfigOption> {
     return this.studyConfig.createStudyType(body);
   }
@@ -51,7 +53,7 @@ export class StudyConfigController {
   @RequirePermission('methodologyQuestionBank', 'write')
   updateStudyType(
     @Param('id', new UuidParamPipe()) id: string,
-    @Body(new TypeBoxValidationPipe(UpdateStudyConfigOptionBody)) body: UpdateStudyConfigOptionDto,
+    @Body(new TypeBoxValidationPipe(UpdateStudyTypeBody)) body: UpdateStudyTypeDto,
   ): Promise<StudyConfigOption> {
     return this.studyConfig.updateStudyType(id, body);
   }
