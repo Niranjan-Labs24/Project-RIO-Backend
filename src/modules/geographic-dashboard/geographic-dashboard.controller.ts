@@ -60,6 +60,7 @@ export class GeographicDashboardController {
     @Query('sector') sector?: string,
     @Query('urgency') urgency?: string,
     @Query('status') status?: string,
+    @Query('village') village?: string,
   ): Promise<GeoPointItemsResponse> {
     if (!(GEO_LEVELS as readonly string[]).includes(level)) {
       throw new BadRequestException({
@@ -81,6 +82,7 @@ export class GeographicDashboardController {
       sector,
       urgency,
       status,
+      village,
     });
   }
 }

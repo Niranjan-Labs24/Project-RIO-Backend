@@ -21,6 +21,11 @@ export interface GeoMapFilters {
   urgency?: string;
   /** Need.status. */
   status?: string;
+  /** UAT RPT-01 — a free-text village name. Narrows a point's drill-down to
+   *  the needs recorded for that village, so a village listed in the place
+   *  panel can be clicked open. Matched ignoring case, spacing and hyphens
+   *  (see `villageKey`), since villages are typed in by hand. */
+  village?: string;
   /** Only needs from studies of this kind. Lets the map show the imported
    *  prior study (RIO-DATA-002) on its own, or exclude it. */
   historical?: 'only' | 'exclude';
@@ -199,6 +204,11 @@ export interface GeoPointItemsResponse {
   needs?: GeoNeedItem[];
   studies?: GeoStudyItem[];
   surveys?: GeoSurveyItem[];
+  /** UAT RPT-01 — the most severe indicators measured by the surveys behind
+   *  these needs. Set for a village drill-down, so clicking a village shows
+   *  its needs AND the indicators those needs were scored on. Survey-wide
+   *  (indicators are measured per survey, not per village). */
+  indicators?: GeoMapIndicator[];
 }
 
 /** A panel list is for orientation, not for browsing an entire dataset — a

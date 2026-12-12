@@ -300,6 +300,12 @@ export class GeographicDashboardService {
         (!filters.sector || n.sector === filters.sector) &&
         (!filters.urgency || n.urgency === filters.urgency) &&
         (!filters.status || n.status === filters.status) &&
+        // UAT RPT-01 — a clicked village narrows the point to its own needs.
+        // Compared with the same key the panel used to list the village once,
+        // so the free-text spelling the reader clicked matches every need
+        // whose village is the same village spelled any other way.
+        (!filters.village ||
+          n.villages.some((v) => villageKey(v) === villageKey(filters.village!))) &&
         this.idsForLevel(n, level).includes(pointId) &&
         // `published` narrows the same set rather than selecting a different
         // one, matching how publishedCount is derived on the map point.
@@ -395,7 +401,26 @@ export class GeographicDashboardService {
       }))
       .sort((a, b) => rank(a.band) - rank(b.band) || a.title.localeCompare(b.title));
 
-    return { ...base, total: items.length, needs: items.slice(0, MAX_ITEMS_PER_POINT) };
+    // UAT RPT-01 — on a village drill-down, carry the indicators the village's
+    // needs were scored on, so clicking a village shows its needs AND its
+    // indicators. Survey-wide (a survey covers a study, not one village),
+    // gathered from the surveys behind these needs with the same helper the
+    // map panel uses.
+    let indicators: GeoMapIndicator[] | undefined;
+    if (filters.village) {
+      const surveyIds = [
+        ...new Set(here.map((n) => n.publishedSurveyId).filter((id): id is string => !!id)),
+      ];
+      const bySurvey = await this.loadIndicatorResults(surveyIds);
+      indicators = topIndicatorsFor(new Set(surveyIds), bySurvey);
+    }
+
+    return {
+      ...base,
+      total: items.length,
+      needs: items.slice(0, MAX_ITEMS_PER_POINT),
+      ...(indicators ? { indicators } : {}),
+    };
   }
 
   private idsForLevel(need: MapNeed, level: GeoLevel): string[] {
@@ -684,16 +709,24 @@ export class GeographicDashboardService {
   }
 }
 
+/** UAT RPT-01 — the comparison key for a free-text village name: case,
+ * surrounding and inner spacing, hyphens and underscores all ignored, so
+ * "AL-JAFR", "al jafr" and "Al Jafr" collapse to one village. Used both to
+ * list each village once and to match a clicked village back to its needs. */
+function villageKey(name: string): string {
+  return name.trim().toLowerCase().replace(/[\s\-_]+/g, '');
+}
+
 /** UAT RPT-01 — the place panel lists each village once. Names are typed in
  * by hand, so "AL-JAFR", "al jafr" and "Al Jafr" are the same village: they
- * are compared ignoring case, spaces and hyphens, and the first spelling
- * seen is the one shown. */
+ * are compared ignoring case, spaces and hyphens (see `villageKey`), and the
+ * first spelling seen is the one shown. */
 function uniqueVillageNames(names: Iterable<string>): string[] {
   const byKey = new Map<string, string>();
   for (const name of names) {
     const trimmed = name.trim();
     if (!trimmed) continue;
-    const key = trimmed.toLowerCase().replace(/[\s\-_]+/g, '');
+    const key = villageKey(trimmed);
     if (!byKey.has(key)) byKey.set(key, trimmed);
   }
   return [...byKey.values()].sort((a, b) => a.localeCompare(b));

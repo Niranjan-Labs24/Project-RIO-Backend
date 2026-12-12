@@ -32,6 +32,8 @@ interface SeedNeed {
   orgName?: string;
   domain?: string | null;
   villages?: string[];
+  /** The published survey a need's indicators are read from (UAT RPT-01). */
+  publishedSurveyId?: string;
   merged?: boolean;
 }
 
@@ -44,6 +46,11 @@ function fakeTenant(seed: {
   /** Configured domain names the sector filter should offer, independent of
    *  what the seeded needs happen to be classified under. */
   configuredDomains?: string[];
+  /** UAT RPT-01 — indicator rollups per published survey, read by a village
+   *  drill-down. Empty by default, so tests that do not care never query. */
+  indicatorResults?: Array<{ surveyId: string; name: string; severity: number }>;
+  /** UAT RPT-01 — question-bank Arabic names for indicators, by English name. */
+  indicatorArabic?: Array<{ indicator: string; indicatorAr: string }>;
 }) {
   const governorates = seed.governorates ?? [];
   const centers = seed.centers ?? [];
@@ -99,8 +106,13 @@ function fakeTenant(seed: {
             studyId: n.studyId ?? 'study-1',
             domain: n.domain ?? n.sector ?? null,
             village: n.villages ?? [],
+            // The service reads the published survey from this relation (it
+            // selects `surveys` where status PUBLISHED, take 1), not a scalar.
+            surveys: n.publishedSurveyId ? [{ id: n.publishedSurveyId }] : [],
+            // getPointItems lists and sorts needs by title; getMap ignores it.
+            title: n.id,
             org: { name: n.orgName ?? 'Demo NGO' },
-            study: { targetSector: null },
+            study: { targetSector: null, title: `Study ${n.studyId ?? 'study-1'}` },
             needGovernorates: (n.governorateIds ?? []).map((governorateId) => ({
               governorateId,
               governorate: { regionId: REGION.id },
@@ -117,6 +129,27 @@ function fakeTenant(seed: {
     // A test for "all configured domains are offered" supplies its own list.
     domain: {
       findMany: async () => (configuredDomains ?? []).map((name) => ({ name })),
+    },
+    // UAT RPT-01 — indicator rollups a village drill-down reads. Empty by
+    // default; only queried when a need carries a publishedSurveyId.
+    scoreRollup: {
+      findMany: async ({ where }: { where?: { surveyId?: { in?: string[] } } } = {}) => {
+        const ids = where?.surveyId?.in ?? [];
+        return (seed.indicatorResults ?? [])
+          .filter((r) => ids.includes(r.surveyId))
+          .map((r) => ({
+            surveyId: r.surveyId,
+            entityNameSnapshot: r.name,
+            severityScore: r.severity,
+          }));
+      },
+    },
+    question: {
+      findMany: async () =>
+        (seed.indicatorArabic ?? []).map((q) => ({
+          indicator: q.indicator,
+          indicatorAr: q.indicatorAr,
+        })),
     },
     // No public links by default, so every existing expectation keeps the
     // count it had. The tests that care about the number set it themselves.
@@ -595,4 +628,68 @@ describe('GeographicDashboardService.getMap', () => {
     });
   });
 
+});
+
+describe('GeographicDashboardService.getPointItems (UAT RPT-01 village filter)', () => {
+  it('narrows a point to one village, matching spelling variants of the name', async () => {
+    const svc = new GeographicDashboardService(
+      fakeTenant({
+        governorates: [GOV_A],
+        needs: [
+          { id: 'n1', governorateIds: ['gov-a'], villages: ['Al Jafr'] },
+          // Same village, typed differently: must still match the clicked name.
+          { id: 'n2', governorateIds: ['gov-a'], villages: ['AL-JAFR'] },
+          // A different village at the same place: must be excluded.
+          { id: 'n3', governorateIds: ['gov-a'], villages: ['Thadiq'] },
+        ],
+      }) as never,
+    );
+
+    const res = await run(() =>
+      svc.getPointItems('gov-a', 'governorate', 'needs', { village: 'al jafr' }),
+    );
+    expect(res.needs?.map((n) => n.id).sort()).toEqual(['n1', 'n2']);
+    expect(res.total).toBe(2);
+  });
+
+  it('returns every need at the point when no village is given', async () => {
+    const svc = new GeographicDashboardService(
+      fakeTenant({
+        governorates: [GOV_A],
+        needs: [
+          { id: 'n1', governorateIds: ['gov-a'], villages: ['Al Jafr'] },
+          { id: 'n2', governorateIds: ['gov-a'], villages: ['Thadiq'] },
+        ],
+      }) as never,
+    );
+
+    const res = await run(() =>
+      svc.getPointItems('gov-a', 'governorate', 'needs', {}),
+    );
+    expect(res.needs?.map((n) => n.id).sort()).toEqual(['n1', 'n2']);
+    // No indicators without a village filter — the place panel already shows them.
+    expect(res.indicators).toBeUndefined();
+  });
+
+  it('carries the survey indicators of the village’s needs on a village drill-down', async () => {
+    const svc = new GeographicDashboardService(
+      fakeTenant({
+        governorates: [GOV_A],
+        needs: [
+          { id: 'n1', governorateIds: ['gov-a'], villages: ['Al Jafr'], publishedSurveyId: 's1' },
+        ],
+        indicatorResults: [
+          { surveyId: 's1', name: 'Clean water access', severity: 72 },
+          { surveyId: 's1', name: 'School enrolment', severity: 40 },
+        ],
+      }) as never,
+    );
+
+    const res = await run(() =>
+      svc.getPointItems('gov-a', 'governorate', 'needs', { village: 'Al Jafr' }),
+    );
+    expect(res.indicators?.map((i) => i.name)).toEqual(
+      expect.arrayContaining(['Clean water access', 'School enrolment']),
+    );
+  });
 });
